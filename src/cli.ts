@@ -208,4 +208,14 @@ program.command('logout').description('go back to managing this machine').action
 void configDir;
 
 if (process.argv.length <= 2 && process.stdout.isTTY) process.argv.push('tui');
+program.command('update').alias('upgrade').description('install the newest hqvm on this machine').option('--check', 'only say whether a newer version exists')
+  .action(act(async (o) => {
+    const { update } = await import('./update.ts');
+    const r = await update(VERSION, { check: !!o.check, log: (s) => { if (!json()) console.error(s); } });
+    if (json()) return out(r);
+    if (r.upToDate) return console.log(`hqvm ${r.current} is the newest version`);
+    if (r.updated) return console.log(`hqvm ${r.latest} installed (was ${r.current})`);
+    console.log(`hqvm ${r.latest} is available (this is ${r.current})\n${r.how}`);
+  }));
+
 program.parseAsync(process.argv, { from: 'node' });
