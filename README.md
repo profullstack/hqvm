@@ -63,6 +63,8 @@ hqvm type <vm> 'text\n'              type into the VM
 hqvm keys <vm> ctrl-alt-delete ret   press key combos
 hqvm serial <vm>                     tail the serial console
 hqvm host                            KVM, QEMU version, CPU, memory
+hqvm fleet ls|status|install         your W3BS Fleet machines
+hqvm call <op> '<json>'              any operation by name
 hqvm serve [-p 7780] [-H 0.0.0.0]    API + web app + MCP over HTTP
 hqvm tui                             dashboard (also what plain `hqvm` opens)
 hqvm mcp                             MCP server on stdio
@@ -78,6 +80,30 @@ Each VM gets a free host port forwarded to guest port 22 unless you pass `-p`. F
 internet through the host.
 
 Snapshots taken while a VM runs include memory, so a restore resumes at that instant.
+
+## W3BS Fleet
+
+If your machines are on [W3BS Fleet](https://w3bs.org/fleet), hqvm can run VMs on any of them
+from where you sit. Nothing listens on the machine: commands travel through its fleet agent.
+
+```sh
+hqvm fleet ls --status                 # every machine: online, hqvm, QEMU, KVM, VM counts
+hqvm fleet install apps.buffalo        # install or upgrade hqvm there
+hqvm --on apps.buffalo create w3 --iso w3bs-os -m 4G -d 40 --start   # W3BS OS installer, on that machine
+hqvm --on apps.buffalo ls
+hqvm --on apps.buffalo screenshot w3 -o w3.png
+hqvm --on apps.buffalo type w3 '2\n'
+hqvm --on apps.buffalo tui             # the dashboard, for that machine
+```
+
+`--on` works with every command. It needs the `w3bs` CLI signed in on your side
+(`w3bs login`), and on the machine `w3bs fleet allow-exec on` plus the Run commands permission
+at w3bs.org/fleet. The API takes the same switch (`POST /api/v1/rpc {op, args, on}`), MCP has
+`fleet_list`, `fleet_status`, `fleet_install` and `fleet_call`, and the web app has a Fleet tab.
+The live console is local to each machine's own `hqvm serve`; over the fleet you get screenshots
+and typed keys.
+
+The catalog id `w3bs-os` is the [W3BS OS](https://w3bs.org/os) installer ISO.
 
 ## TUI
 
@@ -113,7 +139,8 @@ stateless).
 Tools: `host`, `list`, `get`, `create`, `start`, `stop`, `kill`, `pause`, `resume`, `reset`,
 `remove`, `update`, `iso_attach`, `iso_eject`, `iso_list`, `iso_catalog`, `iso_add`, `iso_remove`,
 `snapshots`, `snapshot_create`, `snapshot_restore`, `snapshot_delete`, `clone`, `resize`,
-`screenshot` (returns an image), `type_text`, `send_keys`, `serial`.
+`screenshot` (returns an image), `type_text`, `send_keys`, `serial`, `fleet_list`, `fleet_status`,
+`fleet_install`, `fleet_call`.
 
 An agent can install an operating system by looping `screenshot`, `type_text` and `send_keys`.
 
