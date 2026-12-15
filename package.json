@@ -1,6 +1,6 @@
 {
   "name": "@profullstack/hqvm",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "QEMU VM manager with a CLI, TUI, MCP server, HTTP API and PWA. ISO boot, snapshots, port forwards and a browser console.",
   "type": "module",
   "license": "MIT",

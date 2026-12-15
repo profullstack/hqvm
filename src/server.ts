@@ -67,7 +67,7 @@ export async function serve(o: ServeOpts = {}): Promise<{ server: http.Server; u
   app.use('/api/*', cors({ origin: '*', allowHeaders: ['authorization', 'content-type'], allowMethods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'], maxAge: 86400 }));
   app.onError((e, c) => {
     const msg = e.message || String(e);
-    const status = /^no VM named|not found/i.test(msg) ? 404 : e.name === 'ZodError' ? 400 : /already exists|is running|is not running|stop .* before/.test(msg) ? 409 : 500;
+    const status = /runs a minute|rate limit/i.test(msg) ? 429 : /^no VM named|not found/i.test(msg) ? 404 : e.name === 'ZodError' ? 400 : /already exists|is running|is not running|stop .* before/.test(msg) ? 409 : 500;
     return c.json({ error: e.name === 'ZodError' ? 'invalid arguments: ' + (e as any).issues.map((i: any) => `${i.path.join('.')}: ${i.message}`).join('; ') : msg }, status as any);
   });
   app.get('/api/health', (c) => c.json({ ok: true, name: 'hqvm', version: VERSION }));

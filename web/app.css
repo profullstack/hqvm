@@ -58,3 +58,11 @@
   /* noVNC centres its canvas; on a tall phone keep the screen under the toolbar instead. */
   .console-screen canvas { margin-block-start: 0 !important; }
 }
+@layer app {
+  /* Fleet: machine cards and the remote-control sections on a fleet VM card. */
+  .fleet-card h2 { font-size: var(--pf-text-lg); overflow-wrap: anywhere; }
+  .fleet-card .skeleton, .vm-card .skeleton { min-block-size: 1.25em; }
+  .vm-card details > summary { cursor: pointer; font-weight: 600; }
+  .vm-card details > .stack { padding-block-start: var(--pf-space-2); }
+  .vm-card textarea { font-family: var(--pf-font-mono); }
+}

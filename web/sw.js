@@ -2,7 +2,7 @@
 // App shell: network first, so a new build shows on the next load; the cache is only the offline fallback.
 // Vendor files (noVNC, CSS, charts): cache first, refreshed in the background.
 // /api/ and /mcp are never touched, and neither is anything on another origin (a remote hqvm server).
-const CACHE = 'hqvm-shell-v2';
+const CACHE = 'hqvm-shell-v4';
 const SHELL = ['./', './app.css', './app.js', './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png',
   './vendor/css/css/profullstack.css', './vendor/css/css/tokens.css', './vendor/css/css/widgets.css', './vendor/css/css/platform.css',
   './vendor/charts/dist/charts.global.js'];

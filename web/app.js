@@ -3,6 +3,8 @@
 //             #key=<key>&console=<vm>  full-viewport console
 //             #key=<key>&vm=<vm>       VM detail
 //             #server=<url>            talk to another hqvm server
+//             #fleet                   W3BS Fleet machines; #fleet=<machine> for one machine
+//             #new                     open the New VM dialog (the desktop app also fires "hqvm:new-vm" on window)
 
 // ---------------------------------------------------------------- helpers
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -135,6 +137,8 @@ function readHash() {
   if (p.get('console')) return { view: 'console', name: p.get('console') };
   if (p.get('vm')) return { view: 'vm', name: p.get('vm') };
   if (p.get('view') === 'isos') return { view: 'isos' };
+  if (p.has('fleet')) return { view: 'fleet', machine: p.get('fleet') || null };
+  if (p.has('new')) return { view: 'list', openNew: true };
   return { view: 'list' };
 }
 
@@ -164,6 +168,41 @@ async function api(path, { method = 'GET', body, blob } = {}) {
   return method !== 'GET' && res.status === 202 ? { ...data, accepted: true } : data;
 }
 const rpc = async (op, args = {}) => (await api('/rpc', { method: 'POST', body: { op, args } })).result;
+/** The same operation, run on a W3BS Fleet machine. Every call is a 1-3 s round trip through w3bs.org. */
+// W3BS Fleet allows about 10 command runs a minute for the whole account, and every fleet call is one run.
+// So all of them go through one gate: background refreshes keep to 7 a minute and leave room for what the
+// user clicks, and a call the fleet still refuses ("Up to 10 runs a minute") waits and goes again.
+class Cancelled extends AuthError {} // the view that asked is gone: handled as silently as a sign-out
+const fleetGate = { times: [], blockedUntil: 0 };
+const FLEET_LIMIT_RE = /runs a minute|rate limit|too many requests/i;
+const limitNote = (ms) => `Waiting for the fleet's limit of 10 runs a minute: ${Math.ceil(ms / 1000)} s.`;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** opts: background (a refresh nobody clicked), read (safe to repeat if the connection drops), alive(), onWait(ms; 0 = going). */
+async function fleetRun(fn, { background = false, read = false, alive, onWait } = {}) {
+  for (let attempt = 0; ; attempt++) {
+    for (;;) {
+      if (alive && !alive()) throw new Cancelled('cancelled');
+      const now = Date.now();
+      fleetGate.times = fleetGate.times.filter((t) => now - t < 60000);
+      const cap = background ? 7 : 10;
+      const wait = Math.max(fleetGate.blockedUntil - now, fleetGate.times.length >= cap ? fleetGate.times[fleetGate.times.length - cap] + 60000 - now : 0);
+      if (wait <= 0) break;
+      onWait?.(wait);
+      await sleep(Math.min(wait, 1000));
+    }
+    onWait?.(0);
+    fleetGate.times.push(Date.now());
+    try { return await fn(); } catch (e) {
+      if (e instanceof AuthError || attempt >= 8) throw e;
+      if (FLEET_LIMIT_RE.test(e?.message || '')) fleetGate.blockedUntil = Date.now() + 10000; // refused, so nothing ran: safe to send again
+      else if (read && e?.network && attempt < 1) await sleep(800);
+      else throw e;
+    }
+  }
+}
+/** The same operation, run on a W3BS Fleet machine. Every call is a 1-3 s round trip through w3bs.org. */
+const rpcOn = (machine, op, args = {}, opts) => fleetRun(async () => (await api('/rpc', { method: 'POST', body: { op, args, on: machine } })).result, opts);
+const fleetStatus = (machine, opts) => fleetRun(() => rpc('fleet_status', { machine }), { read: true, ...opts });
 const vmAction = (name, action, body = {}) => api(`/vms/${enc(name)}/${action}`, { method: 'POST', body });
 // GET /isos answers before its data is ready on some server builds, so read the store through rpc.
 const isoList = () => rpc('iso_list');
@@ -279,22 +318,24 @@ async function ensureIso(src, onProgress) {
 }
 
 /** One select for "which ISO": store, catalog or a pasted URL. value() returns the source or null. */
-function isoPicker({ allowNone, current: cur } = {}) {
+function isoPicker({ allowNone, current: cur, source, where = 'The server' } = {}) {
   const select = h('select', null, h('option', { value: '' }, 'Loading ISOs…'));
   const url = h('input', { type: 'url', inputmode: 'url', placeholder: 'https://example.com/installer.iso', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' });
-  const urlWrap = field('ISO URL', url, 'The server downloads it into its ISO store first.');
+  const urlWrap = field('ISO URL', url, `${where} downloads it into its ISO store first.`);
   urlWrap.hidden = true;
   select.addEventListener('change', () => { urlWrap.hidden = select.value !== '__url'; if (!urlWrap.hidden) url.focus(); });
   const el = h('div', { class: 'stack', 'data-space': 'sm' }, field('ISO', select, 'Pick one from the store, download one from the catalog, or paste a URL.'), urlWrap);
   (async () => {
     try {
-      const [list, catalog] = await Promise.all([isoList(), isoCatalog()]);
+      const [list, catalog] = await (source ? source() : Promise.all([isoList(), isoCatalog()]));
       const ready = list.filter((i) => i.status === 'ready');
       const curName = isoName(cur);
+      const w3bs = catalog.find((c) => c.id === 'w3bs-os');
       select.replaceChildren(
         allowNone ? option('', 'No ISO (empty CD drive)') : option('', 'Choose an ISO…'),
+        w3bs ? h('optgroup', { label: 'W3BS OS' }, option(w3bs.id, `W3BS OS${w3bs.title.match(/ \d+(\.\d+)+/)?.[0] || ''} installer (w3bs.org/os)`)) : null,
         ready.length ? h('optgroup', { label: 'In the store' }, ready.map((i) => option(i.name, `${i.name} (${fmtBytes(i.bytes)})`, i.name === curName))) : null,
-        h('optgroup', { label: 'Catalog (downloads first)' }, catalog.map((c) => option(c.id, c.title))),
+        h('optgroup', { label: 'Catalog (downloads first)' }, catalog.filter((c) => c !== w3bs).map((c) => option(c.id, c.title))),
         option('__url', 'Paste a URL…'));
     } catch (e) { select.replaceChildren(option('', 'Could not load ISOs')); fail(e); }
   })();
@@ -344,6 +385,24 @@ function signInView(message) {
     field('Server URL', server, 'Where hqvm serve is listening. Saved in this browser.'),
     field('Key', key, 'The key hqvm serve printed (also in ~/.config/hqvm/key).'),
     submit);
+  // A failed CoinPay sign-in comes back as #signin_error=<message>.
+  const failed = /(?:^#|&)signin_error=([^&]*)/.exec(location.hash);
+  if (failed) {
+    errorBox.textContent = decodeURIComponent(failed[1]); errorBox.hidden = false;
+    history.replaceState(null, '', location.pathname + location.search);
+  }
+  // Sign in with CoinPay (OAuth 2.1). Offered by the server only when this page is open on the
+  // machine itself, because the redirect is a loopback address.
+  const coinpay = h('div', { class: 'stack', 'data-space': 'sm', hidden: true });
+  fetch('./api/auth/status', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((st) => {
+    if (!st || !st.coinpay || !st.coinpay.available) return;
+    const owner = st.coinpay.owner;
+    coinpay.append(
+      h('a', { class: 'button', 'data-variant': 'secondary', href: './api/auth/coinpay/start' }, 'Sign in with CoinPay'),
+      h('p', { class: 'muted' }, owner ? `Only the connected CoinPay account${owner.name ? ` (${owner.name})` : ''} can sign in.` : 'The first CoinPay account to sign in here becomes the owner of this hqvm.'));
+    coinpay.hidden = false;
+  }).catch(() => {});
+  form.append(coinpay);
   main.replaceChildren(h('div', { class: 'prose' }, form));
   key.focus();
   return {};
@@ -454,9 +513,10 @@ function listView() {
 }
 
 // ---------------------------------------------------------------- create VM dialog
-function createDialog() {
+/** `machine` creates the VM on that W3BS Fleet machine (with its ISO store and catalog) instead of this server. */
+function createDialog({ machine, isoSource, onCreated } = {}) {
   const name = h('input', { type: 'text', required: true, pattern: '[a-z0-9][a-z0-9._\\-]{0,62}', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' });
-  const cpus = h('input', { type: 'number', min: '1', max: String(data.host?.cpus || 64), value: '2', required: true, inputmode: 'numeric' });
+  const cpus = h('input', { type: 'number', min: '1', max: String((!machine && data.host?.cpus) || 64), value: '2', required: true, inputmode: 'numeric' });
   const mem = h('input', { type: 'number', min: '128', value: '2048', required: true, inputmode: 'numeric' });
   const disk = h('input', { type: 'number', min: '1', value: '20', required: true, inputmode: 'numeric' });
   const firmware = h('select', null, option('bios', 'BIOS'), option('uefi', 'UEFI'));
@@ -465,7 +525,7 @@ function createDialog() {
   const startNow = h('input', { type: 'checkbox', role: 'switch', checked: true });
   const forwards = h('input', { type: 'text', placeholder: '2222:22, 8080:80', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' });
   const notes = h('input', { type: 'text', autocomplete: 'off' });
-  const picker = isoPicker({ allowNone: true });
+  const picker = isoPicker({ allowNone: true, source: isoSource, where: machine || 'The server' });
   const errorBox = h('p', { class: 'alert', 'data-tone': 'danger', role: 'alert', hidden: true });
   const progress = h('progress', { max: '100', value: '0', 'aria-label': 'ISO download' });
   const progressText = h('span', { class: 'muted' });
@@ -482,7 +542,11 @@ function createDialog() {
     submit.disabled = true;
     try {
       let iso = picker.value();
-      if (iso) {
+      if (machine) {
+        // The fleet machine resolves the ISO itself (store name, catalog id or URL) inside one long call.
+        progressWrap.hidden = false; progress.removeAttribute('value');
+        progressText.textContent = iso ? `Creating on ${machine}… If the ISO is not in its store yet it downloads there first, which can take minutes. Keep this page open.` : `Creating on ${machine}…`;
+      } else if (iso) {
         iso = await ensureIso(iso, (pct, file) => { progressWrap.hidden = false; progress.value = pct; progressText.textContent = `Downloading ${file}: ${pct}%`; });
         progressWrap.hidden = true;
       }
@@ -490,10 +554,10 @@ function createDialog() {
       if (iso) body.iso = iso;
       if (fw.length) body.forwards = fw;
       if (notes.value.trim()) body.notes = notes.value.trim();
-      await api('/vms', { method: 'POST', body });
+      if (machine) await rpcOn(machine, 'create', body, { onWait: (ms) => { progressText.textContent = ms ? limitNote(ms) : `Creating ${body.name} on ${machine}… If its ISO is not in that store yet it downloads there first, which can take minutes. Keep this page open.`; } }); else await api('/vms', { method: 'POST', body });
       dlg.close();
-      toast(`${body.name} created${body.start ? ' and started' : ''}.`, 'success');
-      location.hash = `#vm=${enc(body.name)}`;
+      toast(`${body.name} created${body.start ? ' and started' : ''}${machine ? ` on ${machine}` : ''}.`, 'success');
+      if (machine) onCreated?.(body); else location.hash = `#vm=${enc(body.name)}`;
     } catch (err) { if (!(err instanceof AuthError)) showError(err.message); else dlg.close(); } finally { submit.disabled = false; progressWrap.hidden = true; }
   } },
     field('Name', name, 'Lowercase letters, digits, dot, dash, underscore.'),
@@ -508,7 +572,7 @@ function createDialog() {
     progressWrap, errorBox,
     h('div', { class: 'cluster', 'data-justify': 'end' },
       h('button', { type: 'button', 'data-variant': 'secondary', onclick: () => dlg.close() }, 'Cancel'), submit));
-  const dlg = openDialog('New virtual machine', form, { wide: true });
+  const dlg = openDialog(machine ? `New virtual machine on ${machine}` : 'New virtual machine', form, { wide: true });
   name.focus();
 }
 
@@ -814,6 +878,559 @@ function isosView() {
   return { destroy() { destroyed = true; clearTimeout(timer); } };
 }
 
+// ---------------------------------------------------------------- views: W3BS Fleet
+// Machines in the owner's W3BS Fleet (w3bs.org/fleet). The server reaches them through the `w3bs` CLI, so
+// every call is slow (1-3 s, minutes for downloads): nothing here blocks the page, each card has its own
+// pending state and shows its own errors.
+const FLEET_URL = 'https://w3bs.org/fleet';
+const fleetCache = { machines: null, status: new Map(), at: new Map(), catalog: new Map() };
+const cachedStatus = (machine) => (Date.now() - (fleetCache.at.get(machine) || 0) < 300000 ? fleetCache.status.get(machine) : null);
+const keepStatus = (st) => { fleetCache.status.set(st.machine, st); fleetCache.at.set(st.machine, Date.now()); return st; };
+const fmtElapsed = (ms) => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+const shortQemu = (q) => String(q).replace(/^QEMU emulator version /, '').replace(/\s*\(.*$/, '');
+const fleetLink = () => h('a', { href: FLEET_URL, target: '_blank', rel: 'noopener' }, 'w3bs.org/fleet');
+const execOffHelp = () => h('p', null, 'Run commands is off. On the machine: ', h('code', null, 'w3bs fleet allow-exec on'), ', then grant Run commands at ', fleetLink(), '.');
+const skeletonLines = (label, n = 4) => h('div', { class: 'stack', 'data-space': 'sm', 'aria-busy': 'true', 'aria-label': label }, Array.from({ length: n }, () => h('span', { class: 'skeleton' }, '…')));
+
+/**
+ * One pending state for a card: while fn runs, every button in `scope` is disabled, `statusEl` says what is
+ * happening (with a clock for long calls) and a failure lands in `errEl`, next to what caused it.
+ */
+function cardBusy(scope, statusEl, errEl) {
+  let busy = false;
+  const act = async (label, fn, okMessage) => {
+    if (busy) return undefined;
+    busy = true;
+    const started = Date.now();
+    const off = [...scope.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled)')];
+    for (const b of off) b.disabled = true;
+    scope.setAttribute('aria-busy', 'true');
+    errEl.hidden = true;
+    let waiting = 0;
+    const tick = () => { statusEl.textContent = waiting ? `${label} ${limitNote(waiting)}` : `${label} ${fmtElapsed(Date.now() - started)}`; };
+    const onWait = (ms) => { waiting = ms; tick(); };
+    tick(); statusEl.hidden = false;
+    const clock = setInterval(tick, 1000);
+    try {
+      const r = await fn({ onWait });
+      if (okMessage) toast(okMessage, 'success');
+      return r === undefined ? true : r;
+    } catch (e) {
+      if (!(e instanceof AuthError)) { errEl.textContent = e?.message || String(e); errEl.hidden = false; }
+      return undefined;
+    } finally {
+      clearInterval(clock);
+      busy = false;
+      statusEl.hidden = true;
+      scope.removeAttribute('aria-busy');
+      for (const b of off) b.disabled = false;
+    }
+  };
+  act.busy = () => busy;
+  return act;
+}
+
+/** What fleet_status found, as a facts list plus the fix it names. */
+function fleetStatusFacts(st) {
+  return h('div', { class: 'stack', 'data-space': 'sm' },
+    h('dl', { class: 'facts' },
+      h('dt', null, 'hqvm'), h('dd', null, st.hqvm ? h('code', null, st.hqvm) : h('span', { class: 'badge', 'data-tone': 'warning' }, 'not installed')),
+      h('dt', null, 'QEMU'), h('dd', null, st.qemu ? shortQemu(st.qemu) : h('span', { class: 'badge', 'data-tone': 'warning' }, 'not installed')),
+      h('dt', null, 'KVM'), h('dd', null, h('span', { class: 'badge', 'data-tone': st.kvm ? 'success' : 'warning' }, st.kvm ? 'yes' : 'no'), st.kvm ? '' : ' (slow emulation)'),
+      h('dt', null, 'Node.js'), h('dd', null, st.node || 'not found'),
+      h('dt', null, 'VMs'), h('dd', null, st.vms == null ? 'unknown until hqvm is installed' : `${st.running ?? 0} of ${st.vms} running`)),
+    st.hint && h('p', { class: 'alert', 'data-tone': 'warning', role: 'note' }, st.hint));
+}
+
+/** Install / Upgrade hqvm on a machine: a button plus a region for the progress, the result and any error. */
+function fleetInstaller(machine, onDone) {
+  const out = h('div', { class: 'stack', 'data-space': 'sm', hidden: true });
+  const btn = h('button', { type: 'button', 'data-variant': 'secondary', onclick: async () => {
+    const started = Date.now();
+    const clockText = h('span');
+    let waiting = 0;
+    const tick = () => { clockText.textContent = waiting ? limitNote(waiting) : `Installing hqvm on ${machine}… ${fmtElapsed(Date.now() - started)}. npm runs there as the fleet agent's user; this can take a few minutes.`; };
+    tick();
+    const clock = setInterval(tick, 1000);
+    out.replaceChildren(h('div', { class: 'stack', 'data-space': 'sm', role: 'status' }, clockText, h('progress', { 'aria-label': `Installing hqvm on ${machine}` })));
+    out.hidden = false;
+    btn.disabled = true; btn.setAttribute('aria-busy', 'true');
+    try {
+      const r = await fleetRun(() => rpc('fleet_install', { machine }), { onWait: (ms) => { waiting = ms; tick(); } });
+      const { log, ...st } = r;
+      keepStatus(st);
+      out.replaceChildren(h('p', { class: 'alert', 'data-tone': 'success', role: 'status' }, `hqvm ${st.hqvm || ''} is installed on ${machine}.`), log ? h('pre', { class: 'log', tabindex: '0', 'aria-label': 'Install log' }, log) : '');
+      onDone?.(st);
+    } catch (e) {
+      if (!(e instanceof AuthError)) out.replaceChildren(h('p', { class: 'alert', 'data-tone': 'danger', role: 'alert' }, e?.message || String(e)));
+    } finally { clearInterval(clock); btn.disabled = false; btn.removeAttribute('aria-busy'); }
+  } }, 'Install hqvm');
+  return { btn, out, label(st) { btn.textContent = st?.hqvm ? 'Upgrade hqvm' : 'Install hqvm'; } };
+}
+
+function fleetView() {
+  let destroyed = false, loading = false;
+  const errBox = h('div', { class: 'alert stack', 'data-tone': 'danger', role: 'alert', hidden: true });
+  const summary = h('p', { class: 'muted' }, 'Machines in your W3BS Fleet. hqvm runs on each one through its fleet agent, so this works behind NAT.');
+  const grid = h('div', { class: 'grid', 'data-columns': '3' });
+  const refreshBtn = h('button', { type: 'button', 'data-variant': 'secondary', onclick: () => load(true) }, 'Refresh');
+  const cards = new Map();
+  main.replaceChildren(
+    h('header', { class: 'cluster', 'data-justify': 'between' },
+      h('div', { class: 'stack', 'data-space': 'sm' }, h('h1', null, 'Fleet'), summary), refreshBtn),
+    errBox,
+    h('section', { class: 'stack', 'aria-label': 'Fleet machines' }, grid));
+
+  function makeCard(m) {
+    const badge = h('span', { class: 'badge' });
+    const title = h('h2');
+    const facts = h('dl', { class: 'facts' });
+    const body = h('div', { class: 'stack', 'data-space': 'sm' });
+    const buttons = h('div', { class: 'cluster' });
+    const manage = h('a', { class: 'button', href: `#fleet=${enc(m.name)}` }, 'Manage VMs');
+    const installer = fleetInstaller(m.name, (st) => { c.showStatus(st); });
+    const el = h('article', { class: 'card stack fleet-card', 'data-space': 'sm' },
+      h('header', { class: 'cluster', 'data-justify': 'between' }, title, badge), facts, body, buttons, installer.out);
+    const c = {
+      el, m,
+      setMachine(next) {
+        c.m = m = next;
+        title.replaceChildren(m.canRun ? h('a', { href: `#fleet=${enc(m.name)}` }, m.name) : m.name);
+        badge.textContent = m.online ? 'online' : 'offline';
+        if (m.online) badge.dataset.tone = 'success'; else delete badge.dataset.tone;
+        facts.replaceChildren(
+          ...(m.hostname && m.hostname !== m.name ? [h('dt', null, 'Hostname'), h('dd', null, m.hostname)] : []),
+          ...(m.os ? [h('dt', null, 'OS'), h('dd', null, m.os)] : []),
+          h('dt', null, 'Last seen'), h('dd', null, m.lastSeen ? h('time', { datetime: m.lastSeen, title: new Date(m.lastSeen).toLocaleString() }, `${fmtAgo(m.lastSeen)} ago`) : 'never'));
+        if (!m.canRun) { body.replaceChildren(execOffHelp()); buttons.replaceChildren(h('a', { class: 'button', 'data-variant': 'secondary', href: FLEET_URL, target: '_blank', rel: 'noopener' }, 'Open w3bs.org/fleet')); }
+      },
+      showStatus(st) {
+        installer.label(st);
+        manage.textContent = st.vms ? `Manage ${st.vms} VM${st.vms === 1 ? '' : 's'}` : 'Manage VMs';
+        body.replaceChildren(fleetStatusFacts(st));
+        buttons.replaceChildren(st.hqvm ? manage : '', installer.btn);
+      },
+      async loadStatus(fresh) {
+        if (!m.canRun) return;
+        if (!m.online) { body.replaceChildren(h('p', { class: 'muted' }, 'Offline: its status shows when the fleet agent is back.')); buttons.replaceChildren(); return; }
+        const cached = cachedStatus(m.name);
+        if (cached && !fresh) { c.showStatus(cached); return; }
+        const say = h('small', { class: 'muted', role: 'status' }, 'Asking the machine what it has…');
+        body.replaceChildren(skeletonLines(`Checking ${m.name}`), say); buttons.replaceChildren();
+        el.setAttribute('aria-busy', 'true');
+        try {
+          const st = keepStatus(await fleetStatus(m.name, { background: true, alive: () => !destroyed, onWait: (ms) => { say.textContent = ms ? limitNote(ms) : 'Asking the machine what it has…'; } }));
+          if (!destroyed) c.showStatus(st);
+        } catch (e) {
+          if (destroyed || e instanceof AuthError) return;
+          body.replaceChildren(h('p', { class: 'alert', 'data-tone': 'danger', role: 'alert' }, e.message));
+          buttons.replaceChildren(h('button', { type: 'button', 'data-variant': 'secondary', onclick: () => c.loadStatus(true) }, 'Try again'));
+        } finally { el.removeAttribute('aria-busy'); }
+      },
+    };
+    c.setMachine(m);
+    return c;
+  }
+
+  function show(machines) {
+    const order = [...machines].sort((a, b) => (b.canRun - a.canRun) || (b.online - a.online) || a.name.localeCompare(b.name));
+    const seen = new Set();
+    for (const m of order) {
+      seen.add(m.name);
+      let c = cards.get(m.name);
+      if (!c) { c = makeCard(m); cards.set(m.name, c); } else c.setMachine(m);
+      grid.append(c.el);
+    }
+    for (const [name, c] of cards) if (!seen.has(name)) { c.el.remove(); cards.delete(name); }
+    const can = machines.filter((m) => m.canRun).length, on = machines.filter((m) => m.online).length;
+    summary.textContent = machines.length
+      ? `${machines.length} machine${machines.length === 1 ? '' : 's'} in your W3BS Fleet · ${on} online · ${can} allow${can === 1 ? 's' : ''} Run commands`
+      : 'Your W3BS Fleet has no machines yet.';
+  }
+
+  async function load(fresh) {
+    if (loading) return;
+    loading = true;
+    refreshBtn.disabled = true; refreshBtn.setAttribute('aria-busy', 'true');
+    errBox.hidden = true;
+    if (!fleetCache.machines && !cards.size) grid.replaceChildren(...Array.from({ length: 3 }, () => h('article', { class: 'card' }, skeletonLines('Loading the fleet', 5))));
+    try {
+      const machines = await rpc('fleet_list').catch(async (e) => { if (!e?.network) throw e; await sleep(800); return rpc('fleet_list'); });
+      if (destroyed) return;
+      fleetCache.machines = machines;
+      if (!cards.size) grid.replaceChildren();
+      show(machines);
+      if (!machines.length) grid.replaceChildren(h('div', { class: 'card stack' }, h('h2', null, 'No machines yet'), h('p', { class: 'muted' }, 'Add a machine at ', fleetLink(), ': install the w3bs CLI on it and run ', h('code', null, 'w3bs fleet join'), '.')));
+      // Each status is its own slow round trip: ask them all at once, each card fills in when its answer lands.
+      await Promise.all([...cards.values()].map((c) => c.loadStatus(fresh)));
+    } catch (e) {
+      if (destroyed || e instanceof AuthError) return;
+      if (!cards.size) grid.replaceChildren();
+      // The server names the fix (install the w3bs CLI, or log in): show it as it is.
+      errBox.replaceChildren(h('strong', null, 'The server could not list your W3BS Fleet.'), h('p', null, e.message),
+        h('p', null, 'The fix runs on the machine where ', h('code', null, 'hqvm serve'), ' is running (', session.base.replace(/^https?:\/\//, ''), '). Your machines are listed at ', fleetLink(), '.'),
+        h('div', null, h('button', { type: 'button', 'data-variant': 'secondary', onclick: () => load(true) }, 'Try again')));
+      errBox.hidden = false;
+    } finally { loading = false; refreshBtn.disabled = false; refreshBtn.removeAttribute('aria-busy'); }
+  }
+
+  if (fleetCache.machines) show(fleetCache.machines);
+  load(false);
+  return { wantStats: false, destroy() { destroyed = true; } };
+}
+
+/** A VM on a fleet machine: the local card's facts, plus remote control by screenshot and keystrokes. */
+function fleetVmCard(machine, vm0, ctx) {
+  let vm = vm0, state = null, dead = false, live = false, shotBusy = false, shotTimer = null, snapsLoaded = false, picker = null, lastIso;
+  const name = vm.name;
+  const on = (op, args = {}, opts) => rpcOn(machine, op, { name, ...args }, { alive: () => !dead, ...opts });
+  const badge = h('span', { class: 'badge' });
+  const img = h('img', { alt: `Screen of ${name} on ${machine}`, hidden: true });
+  const note = h('span', null, 'Stopped');
+  const screen = h('button', { type: 'button', class: 'screen', onclick: () => { if (vm.state === 'stopped') return; live = true; syncShot(); loadShot(); } }, img, note);
+  const shotInfo = h('small', { class: 'muted', role: 'status' });
+  const liveBtn = h('button', { type: 'button', 'data-variant': 'ghost', onclick: () => { live = !live; syncShot(); if (live) loadShot(); else clearTimeout(shotTimer); } });
+  const facts = h('dl', { class: 'facts' });
+  const status = h('p', { class: 'muted', role: 'status', hidden: true });
+  const err = h('p', { class: 'alert', 'data-tone': 'danger', role: 'alert', hidden: true });
+  const buttons = h('div', { class: 'cluster' });
+
+  // Type text + special keys: enough to drive an installer from the screenshot.
+  const text = h('textarea', { rows: '2', autocapitalize: 'none', autocomplete: 'off', spellcheck: 'false' });
+  const enter = h('input', { type: 'checkbox', role: 'switch', checked: true });
+  const typeBtn = h('button', { type: 'submit' }, 'Type it');
+  const afterKeys = () => { if (live) { clearTimeout(shotTimer); shotTimer = setTimeout(loadShot, 700); } };
+  const keyBtn = (label, keys) => h('button', { type: 'button', 'data-variant': 'secondary', 'aria-label': `Send ${label} to ${name}`, onclick: () => act(`Sending ${label}…`, (o) => on('send_keys', { keys }, o)).then(afterKeys) }, label);
+  const control = h('details', null, h('summary', null, 'Keyboard'),
+    h('div', { class: 'stack', 'data-space': 'sm' },
+      h('form', { class: 'stack', 'data-space': 'sm', onsubmit: (e) => {
+        e.preventDefault();
+        if (!text.value && !enter.checked) return;
+        const t = text.value.replace(/\r\n/g, '\n') + (enter.checked ? '\n' : '');
+        act('Typing…', async (o) => { await on('type_text', { text: t }, o); text.value = ''; }).then(afterKeys);
+      } },
+        field(`Type text into ${name}`, text, 'Typed as keystrokes on a US keyboard layout.'),
+        h('div', { class: 'cluster', 'data-justify': 'between' }, h('label', null, enter, 'Press Enter after'), typeBtn)),
+      h('div', { class: 'cluster', role: 'group', 'aria-label': 'Special keys' },
+        keyBtn('Enter', ['ret']), keyBtn('Esc', ['esc']), keyBtn('Tab', ['tab']), keyBtn('Up', ['up']), keyBtn('Down', ['down']), keyBtn('Ctrl+Alt+Del', ['ctrl-alt-delete']))));
+
+  // Snapshots: loaded when the section is opened.
+  const snapList = h('div', null, h('p', { class: 'muted' }, 'Open to load.'));
+  const snapName = h('input', { type: 'text', required: true, pattern: '[A-Za-z0-9._\\-]+', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', placeholder: 'before-upgrade' });
+  async function loadSnaps() {
+    snapsLoaded = true;
+    snapList.replaceChildren(skeletonLines(`Loading the snapshots of ${name}`, 2));
+    try {
+      const list = await on('snapshots', {}, { read: true });
+      if (dead) return;
+      snapList.replaceChildren(list.length
+        ? h('div', { class: 'table-wrap' }, h('table', null, h('caption', { class: 'sr-only' }, `Snapshots of ${name}`),
+          h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Name'), h('th', { scope: 'col' }, 'Taken'), h('th', { scope: 'col' }, 'Memory state'))),
+          h('tbody', null, list.map((s) => h('tr', null, h('th', { scope: 'row' }, s.name), h('td', null, s.date && !Number.isNaN(Date.parse(s.date)) ? new Date(s.date).toLocaleString() : s.date || ''), h('td', null, s.vmStateBytes ? fmtBytes(s.vmStateBytes) : 'disk only'))))))
+        : h('p', { class: 'muted' }, 'No snapshots yet.'));
+    } catch (e) { if (!dead && !(e instanceof AuthError)) snapList.replaceChildren(h('p', { class: 'alert', 'data-tone': 'danger', role: 'alert' }, e.message)); }
+  }
+  const snaps = h('details', { ontoggle: (e) => { if (e.currentTarget.open && !snapsLoaded) loadSnaps(); } }, h('summary', null, 'Snapshots'),
+    h('div', { class: 'stack', 'data-space': 'sm' }, snapList,
+      h('form', { class: 'row-form', onsubmit: (e) => {
+        e.preventDefault();
+        const s = snapName.value.trim();
+        act(`Taking snapshot "${s}"…`, async (o) => { await on('snapshot_create', { snapshot: s }, o); snapName.form.reset(); }, `Snapshot "${s}" taken on ${machine}.`).then((ok) => { if (ok) loadSnaps(); });
+      } }, field('New snapshot name', snapName), h('button', { type: 'submit', 'data-variant': 'secondary' }, 'Take snapshot'))));
+
+  // CD / ISO: from this machine's store and catalog.
+  const isoNow = h('p');
+  const pickerHost = h('div');
+  const ejectBtn = h('button', { type: 'button', 'data-variant': 'secondary', onclick: () => act('Ejecting…', (o) => on('iso_eject', {}, o), 'CD ejected.').then((ok) => { if (ok) ctx.reload(); }) }, 'Eject');
+  const attachBtn = h('button', { type: 'button', onclick: () => {
+    const src = picker?.value();
+    if (!src) { err.textContent = 'Choose an ISO to attach first.'; err.hidden = false; return; }
+    act(`Attaching ${isoName(src)}… If it is not in the store of ${machine} yet it downloads there first.`, (o) => on('iso_attach', { iso: src }, o), `${isoName(src)} is in the CD drive of ${name}.`).then((ok) => { if (ok) { ctx.isoChanged(); ctx.reload(); } });
+  } }, 'Attach');
+  const mountPicker = () => { lastIso = vm.iso; picker = isoPicker({ current: vm.iso, source: ctx.isoSource, where: machine }); pickerHost.replaceChildren(picker.el); };
+  const cd = h('details', { ontoggle: (e) => { if (e.currentTarget.open && !picker) mountPicker(); } }, h('summary', null, 'CD / ISO'),
+    h('div', { class: 'stack', 'data-space': 'sm' }, isoNow, pickerHost, h('div', { class: 'cluster' }, attachBtn, ejectBtn)));
+
+  const el = h('article', { class: 'card stack vm-card', 'data-space': 'sm' },
+    h('header', { class: 'cluster', 'data-justify': 'between' }, h('h2', null, name), badge),
+    screen, h('div', { class: 'cluster', 'data-justify': 'between' }, shotInfo, liveBtn),
+    facts, status, err, buttons, control, snaps, cd);
+  const act = cardBusy(el, status, err);
+
+  function syncShot() {
+    const stopped = vm.state === 'stopped';
+    liveBtn.hidden = stopped || (!live && !img.src);
+    liveBtn.textContent = live ? 'Pause preview' : 'Resume preview';
+    screen.setAttribute('aria-label', stopped ? `${name} is stopped` : live ? `Refresh the screen of ${name} now` : `Show the screen of ${name}`);
+    screen.disabled = stopped;
+    if (stopped) { shotInfo.textContent = ''; return; }
+    if (!live) shotInfo.textContent = img.src ? 'Preview paused.' : 'Select the screen to load a screenshot.';
+    else if (!img.src) shotInfo.textContent = 'Loading the screen…';
+  }
+  async function loadShot() {
+    clearTimeout(shotTimer);
+    if (dead || shotBusy || !live || vm.state === 'stopped') return;
+    if (document.hidden) { shotTimer = setTimeout(loadShot, 5000); return; }
+    shotBusy = true;
+    if (!img.src) { note.textContent = 'Loading screen…'; note.hidden = false; }
+    try {
+      const r = await on('screenshot', {}, { background: true, read: true, onWait: (ms) => { if (ms) shotInfo.textContent = limitNote(ms); } });
+      if (dead) return;
+      img.src = `data:${r.mime || 'image/png'};base64,${r.base64}`;
+      img.hidden = false; note.hidden = true;
+      shotInfo.textContent = `Screenshot from ${fmtClock(Date.now())}. Refreshes about every 5 s, slower when the fleet's limit of 10 runs a minute is reached.`;
+    } catch (e) {
+      if (dead || e instanceof AuthError) return;
+      shotInfo.textContent = `No screenshot: ${e.message}`;
+    } finally {
+      shotBusy = false;
+      if (!dead && live && vm.state !== 'stopped') shotTimer = setTimeout(loadShot, 5000);
+      if (!dead) syncShot();
+    }
+  }
+
+  const b = (label, pending, fn, variant, ok, after) => h('button', { type: 'button', 'data-variant': variant, onclick: () => act(pending, fn, ok).then((r) => { if (r) { after?.(); ctx.reload(); } }) }, label);
+  function drawButtons() {
+    const out = [];
+    if (vm.state === 'stopped') out.push(b('Start', `Starting ${name}…`, (o) => on('start', {}, o), undefined, `${name} started on ${machine}.`, () => { live = true; }));
+    else {
+      out.push(b('Stop', `Shutting ${name} down…`, (o) => on('stop', {}, o), 'secondary', `${name} stopped.`));
+      out.push(vm.state === 'paused' ? b('Resume', `Resuming ${name}…`, (o) => on('resume', {}, o), 'secondary') : b('Pause', `Pausing ${name}…`, (o) => on('pause', {}, o), 'secondary'));
+      out.push(h('button', { type: 'button', 'data-variant': 'danger', onclick: async () => {
+        if (!(await confirmDialog({ title: 'Power off now?', text: `Cut the power to ${name} on ${machine} without shutting the guest down.`, label: 'Power off' }))) return;
+        if (await act(`Powering ${name} off…`, (o) => on('kill', {}, o), `${name} powered off.`)) ctx.reload();
+      } }, 'Kill'));
+    }
+    out.push(h('button', { type: 'button', 'data-variant': 'danger', onclick: async () => {
+      const running = vm.state !== 'stopped';
+      if (!(await confirmDialog({ title: `Delete ${name}?`, text: `This deletes the VM "${name}" on ${machine}, its disk and its snapshots${running ? ', and powers it off first' : ''}. It cannot be undone.`, label: 'Delete VM', typed: name }))) return;
+      if (await act(`Deleting ${name}…`, (o) => on('remove', running ? { force: true } : {}, o), `${name} deleted on ${machine}.`)) ctx.reload();
+    } }, 'Delete'));
+    buttons.replaceChildren(...out);
+  }
+
+  function update(next) {
+    vm = next;
+    if (state !== vm.state && !act.busy()) {
+      const was = state;
+      state = vm.state;
+      badge.textContent = vm.state;
+      if (stateTone[vm.state]) badge.dataset.tone = stateTone[vm.state]; else delete badge.dataset.tone;
+      drawButtons();
+      const stopped = vm.state === 'stopped';
+      for (const x of [text, enter, typeBtn, ...control.querySelectorAll('[role="group"] button')]) x.disabled = stopped;
+      if (stopped) { live = false; clearTimeout(shotTimer); img.removeAttribute('src'); img.hidden = true; note.textContent = 'Stopped'; note.hidden = false; }
+      else if (!img.src) { note.textContent = live ? 'Loading screen…' : 'Show screen'; note.hidden = false; }
+      syncShot();
+      if (live && was !== null) loadShot();
+    }
+    const fw = vm.forwards || [];
+    facts.replaceChildren(
+      h('dt', null, 'CPU'), h('dd', null, `${vm.cpus} vCPU${vm.cpus === 1 ? '' : 's'}`),
+      h('dt', null, 'Memory'), h('dd', null, fmtMb(vm.memoryMb)),
+      h('dt', null, 'Disk'), h('dd', null, `${vm.diskGb} GB (${fmtBytes(vm.diskBytes)} used)`),
+      h('dt', null, 'ISO'), h('dd', null, isoName(vm.iso) || 'none'),
+      h('dt', null, 'Forwards'), h('dd', { class: 'mono' }, fw.length ? fw.map((f) => `127.0.0.1:${f.host} -> ${f.guest}`).join(', ') : 'none'));
+    isoNow.replaceChildren('In the drive: ', vm.iso ? h('code', null, isoName(vm.iso)) : h('span', { class: 'muted' }, 'nothing'));
+    if (!act.busy()) ejectBtn.disabled = !vm.iso;
+    if (picker && lastIso !== vm.iso) mountPicker();
+  }
+  update(vm);
+  return { el, update, busy: () => act.busy(), destroy() { dead = true; clearTimeout(shotTimer); } };
+}
+
+function fleetMachineView(machine) {
+  let destroyed = false, status = cachedStatus(machine) || null, listTimer = null, listBusy = false, isoCache = null, isoTimer = null;
+  const on = (op, args, opts) => rpcOn(machine, op, args, { alive: () => !destroyed, ...opts });
+  const known = fleetCache.machines?.find((m) => m.name === machine);
+  const badge = h('span', { class: 'badge', hidden: !known }, known?.online ? 'online' : 'offline');
+  if (known?.online) badge.dataset.tone = 'success';
+  const crumbs = h('nav', { class: 'breadcrumbs', 'aria-label': 'Breadcrumb' }, h('ol', null, h('li', null, h('a', { href: '#fleet' }, 'Fleet')), h('li', null, h('a', { href: `#fleet=${enc(machine)}`, 'aria-current': 'page' }, machine))));
+  const statusBody = h('div');
+  const installer = fleetInstaller(machine, (st) => { showStatus(st); loadVms(); loadIsos(); });
+  const refreshBtn = h('button', { type: 'button', 'data-variant': 'secondary', onclick: () => refreshAll(true) }, 'Refresh');
+  const newBtn = h('button', { type: 'button', hidden: true, onclick: () => createDialog({ machine, isoSource, onCreated: () => { isoCache = null; loadVms(); loadIsos(); } }) }, 'New VM');
+  const vmErr = h('div', { class: 'alert stack', 'data-tone': 'danger', role: 'alert', hidden: true });
+  const vmGrid = h('div', { class: 'grid', 'data-columns': '3' });
+  const vmEmpty = h('div', { class: 'card stack', hidden: true }, h('h2', null, 'No virtual machines on this machine yet'),
+    h('p', { class: 'muted' }, 'Create one and boot it from the W3BS OS installer or any other ISO.'),
+    h('div', null, h('button', { type: 'button', onclick: () => newBtn.click() }, 'New VM')));
+  const vmNote = h('small', { class: 'muted', role: 'status' });
+  const sections = h('div', { class: 'stack', 'data-space': 'lg', hidden: true });
+  const cards = new Map();
+
+  /** This machine's ISO store and catalog, fetched once and shared by every picker on the page. */
+  function isoSource(background) {
+    if (!isoCache) {
+      // The catalog only changes with the hqvm version there: ask once per machine, not on every refresh.
+      const cat = fleetCache.catalog.get(machine);
+      isoCache = Promise.all([on('iso_list', {}, { read: true, background: background === true }), cat || on('iso_catalog', {}, { read: true }).then((c) => { fleetCache.catalog.set(machine, c); return c; })]);
+      isoCache.catch(() => { isoCache = null; });
+    }
+    return isoCache;
+  }
+
+  function showStatus(st) {
+    status = st;
+    installer.label(st);
+    statusBody.replaceChildren(fleetStatusFacts(st));
+    sections.hidden = !st.hqvm;
+    newBtn.hidden = !st.hqvm;
+  }
+  async function loadStatus(fresh) {
+    if (status && !fresh) return;
+    const say = h('small', { class: 'muted', role: 'status' }, 'Asking the machine what it has…');
+    if (!status) statusBody.replaceChildren(skeletonLines(`Checking ${machine}`), say);
+    try {
+      const st = keepStatus(await fleetStatus(machine, { alive: () => !destroyed, onWait: (ms) => { say.textContent = ms ? limitNote(ms) : 'Asking the machine what it has…'; } }));
+      if (!destroyed) showStatus(st);
+    } catch (e) {
+      if (destroyed || e instanceof AuthError) return;
+      statusBody.replaceChildren(h('p', { class: 'alert', 'data-tone': 'danger', role: 'alert' }, e.message),
+        /Run commands|allow-exec/i.test(e.message) ? execOffHelp() : '');
+      if (!status) { sections.hidden = true; newBtn.hidden = true; }
+    }
+  }
+
+  async function loadVms(background) {
+    clearTimeout(listTimer);
+    if (destroyed || listBusy) return;
+    if (document.hidden || (status && !status.hqvm)) { listTimer = setTimeout(autoVms, 30000); return; }
+    listBusy = true;
+    if (!cards.size && vmEmpty.hidden) vmGrid.replaceChildren(...Array.from({ length: 2 }, () => h('article', { class: 'card' }, skeletonLines(`Loading the VMs on ${machine}`, 6))));
+    vmNote.textContent = `Asking ${machine}…`;
+    try {
+      const vms = await on('list', {}, { read: true, background: background === true, onWait: (ms) => { vmNote.textContent = ms ? limitNote(ms) : `Asking ${machine}…`; } });
+      if (destroyed) return;
+      vmErr.hidden = true;
+      if (!cards.size) vmGrid.replaceChildren();
+      const seen = new Set();
+      for (const vm of vms) {
+        seen.add(vm.name);
+        let c = cards.get(vm.name);
+        if (!c) { c = fleetVmCard(machine, vm, { reload: () => loadVms(), isoSource, isoChanged: () => { isoCache = null; loadIsos(); } }); cards.set(vm.name, c); vmGrid.append(c.el); } else c.update(vm);
+      }
+      for (const [name, c] of cards) if (!seen.has(name)) { c.destroy(); c.el.remove(); cards.delete(name); }
+      vmEmpty.hidden = vms.length > 0; vmGrid.hidden = vms.length === 0;
+      const running = vms.filter((v) => v.state !== 'stopped').length;
+      vmNote.textContent = `${running} of ${vms.length} running · checked at ${fmtClock(Date.now())}, again every 30 s`;
+    } catch (e) {
+      if (destroyed || e instanceof AuthError) return;
+      if (!cards.size) vmGrid.replaceChildren();
+      vmErr.replaceChildren(h('p', null, e.message), h('div', null, h('button', { type: 'button', 'data-variant': 'secondary', onclick: () => loadVms() }, 'Try again')));
+      vmErr.hidden = false;
+      vmNote.textContent = '';
+    } finally { listBusy = false; if (!destroyed) listTimer = setTimeout(autoVms, 30000); }
+  }
+  const autoVms = () => loadVms(true);
+
+  // This machine's ISO store.
+  const isoBody = h('tbody');
+  const isoEmpty = h('p', { class: 'muted', hidden: true }, 'The ISO store on this machine is empty. Download the W3BS OS installer or add an ISO by URL.');
+  const isoTable = h('div', { class: 'table-wrap', hidden: true }, h('table', null, h('caption', { class: 'sr-only' }, `ISOs in the store of ${machine}`),
+    h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Name'), h('th', { scope: 'col' }, 'Size'), h('th', { scope: 'col' }, 'Status'), h('th', { scope: 'col' }, 'Actions'))), isoBody));
+  const isoErr = h('p', { class: 'alert', 'data-tone': 'danger', role: 'alert', hidden: true });
+  const isoPending = h('ul', { class: 'stack', role: 'list', 'data-space': 'sm' });
+  const catList = h('ul', { class: 'stack', role: 'list', 'data-space': 'sm' });
+  const isoSrc = h('input', { type: 'text', required: true, placeholder: 'https://example.com/installer.iso', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', inputmode: 'url' });
+  const pending = new Map(); // source -> the row that says it is downloading
+
+  /** iso_add stays open until the download is done (minutes): keep a visible row for it the whole time. */
+  async function addIso(src) {
+    if (!src || pending.has(src)) return;
+    const started = Date.now();
+    const label = h('span');
+    const row = h('li', { class: 'alert stack', 'data-space': 'sm', role: 'status' }, label, h('progress', { 'aria-label': `Downloading ${src} on ${machine}` }));
+    let waiting = 0;
+    const tick = () => { label.textContent = waiting ? limitNote(waiting) : `Downloading ${src} on ${machine}… ${fmtElapsed(Date.now() - started)}. Large ISOs take minutes; the request stays open, so keep this page open.`; };
+    tick();
+    const clock = setInterval(tick, 1000);
+    pending.set(src, row); isoPending.append(row);
+    isoErr.hidden = true;
+    drawCatalog();
+    scheduleIsos(15000);
+    try {
+      const r = await on('iso_add', { src }, { onWait: (ms) => { waiting = ms; tick(); } });
+      toast(`${r?.name || src} is in the ISO store of ${machine}.`, 'success');
+    } catch (e) {
+      if (!destroyed && !(e instanceof AuthError)) { isoErr.textContent = `Adding ${src} on ${machine} failed: ${e.message}`; isoErr.hidden = false; }
+    } finally {
+      clearInterval(clock); row.remove(); pending.delete(src);
+      isoCache = null;
+      if (!destroyed) loadIsos();
+    }
+  }
+  let lastIsos = [], lastCatalog = [];
+  function drawCatalog() {
+    const names = new Set(lastIsos.map((i) => i.name));
+    const order = [...lastCatalog].sort((a, b) => (b.id === 'w3bs-os') - (a.id === 'w3bs-os'));
+    catList.replaceChildren(...order.map((c) => {
+      const have = names.has(isoTargetName(c.id, lastCatalog)), busy = pending.has(c.id);
+      const w3bs = c.id === 'w3bs-os';
+      const btn = h('button', { type: 'button', 'data-variant': w3bs && !have ? undefined : 'secondary', disabled: have || busy, 'aria-label': have ? `${c.title} is in the store` : `Download ${c.title} on ${machine}`, onclick: () => addIso(c.id) }, have ? 'In the store' : busy ? 'Downloading…' : 'Download');
+      return h('li', { class: 'cluster', 'data-justify': 'between' }, h('div', null, h('strong', null, w3bs ? 'W3BS OS' : c.title), w3bs ? [' ', h('span', { class: 'badge' }, 'installer ISO')] : '', h('br'), h('small', { class: 'muted' }, w3bs ? `${c.title} · ` : '', h('span', { class: 'mono' }, c.id))), btn);
+    }));
+  }
+  function scheduleIsos(ms) { clearTimeout(isoTimer); if (!destroyed) isoTimer = setTimeout(() => loadIsos(true), ms); }
+  async function loadIsos(background) {
+    clearTimeout(isoTimer);
+    if (destroyed || (status && !status.hqvm)) return;
+    if (!lastCatalog.length) catList.replaceChildren(h('li', null, skeletonLines(`Loading the ISOs on ${machine}`, 3)));
+    try {
+      isoCache = null;
+      const [list, catalog] = await isoSource(background);
+      if (destroyed) return;
+      lastIsos = list; lastCatalog = catalog;
+      isoEmpty.hidden = list.length > 0; isoTable.hidden = list.length === 0;
+      isoBody.replaceChildren(...list.map((i) => {
+        const del = h('button', { type: 'button', 'data-variant': 'danger', 'aria-label': `Delete ${i.name} on ${machine}`, disabled: i.status !== 'ready', onclick: async () => {
+          if (!(await confirmDialog({ title: 'Delete ISO?', text: `Delete ${i.name} from the ISO store of ${machine}.`, label: 'Delete' }))) return;
+          del.disabled = true; del.setAttribute('aria-busy', 'true'); del.textContent = 'Deleting…'; isoErr.hidden = true;
+          try { await on('iso_remove', { name: i.name }, { onWait: (ms) => { if (ms) del.textContent = `Waiting ${Math.ceil(ms / 1000)} s…`; else del.textContent = 'Deleting…'; } }); toast(`${i.name} deleted on ${machine}.`, 'success'); }
+          catch (e) { if (!(e instanceof AuthError)) { isoErr.textContent = e.message; isoErr.hidden = false; } }
+          loadIsos();
+        } }, 'Delete');
+        const st = i.status === 'downloading'
+          ? h('div', { class: 'stack', 'data-space': 'sm' }, h('progress', { max: '100', value: String(i.progress ?? 0), 'aria-label': `Downloading ${i.name}` }), h('small', null, `Downloading on ${machine}: ${i.progress ?? 0}%`))
+          : h('span', { class: 'badge', 'data-tone': 'success' }, 'ready');
+        return h('tr', null, h('th', { scope: 'row', class: 'mono' }, i.name), h('td', null, i.status === 'ready' ? fmtBytes(i.bytes) : ''), h('td', null, st), h('td', null, del));
+      }));
+      drawCatalog();
+    } catch (e) {
+      if (destroyed || e instanceof AuthError) return;
+      if (!lastCatalog.length) catList.replaceChildren();
+      isoErr.textContent = e.message; isoErr.hidden = false;
+    }
+    if (pending.size || lastIsos.some((i) => i.status === 'downloading')) scheduleIsos(15000);
+  }
+
+  function refreshAll(fresh) {
+    refreshBtn.disabled = true; refreshBtn.setAttribute('aria-busy', 'true');
+    Promise.allSettled([loadStatus(fresh), loadVms(), loadIsos()]).then(() => { refreshBtn.disabled = false; refreshBtn.removeAttribute('aria-busy'); });
+  }
+
+  sections.append(
+    h('section', { class: 'stack', 'aria-label': `Virtual machines on ${machine}` },
+      h('header', { class: 'cluster', 'data-justify': 'between' }, h('h2', null, 'Virtual machines'), vmNote),
+      h('p', { class: 'alert', role: 'note' }, 'Drive these VMs with the screenshot preview and the keyboard controls on each card. The live console (noVNC) is only available when you open hqvm from this machine\'s own ', h('code', null, 'hqvm serve'), ': the fleet channel carries commands, not a video stream.'),
+      vmErr, vmGrid, vmEmpty),
+    h('section', { class: 'card stack', 'aria-label': `ISO store of ${machine}` }, h('h2', null, `ISO store on ${machine}`), isoErr, isoPending, isoEmpty, isoTable,
+      h('h3', null, 'Catalog'), catList,
+      h('form', { class: 'row-form', onsubmit: (e) => { e.preventDefault(); const s = isoSrc.value.trim(); isoSrc.value = ''; addIso(s); } },
+        field('Add by URL, catalog id or a path on that machine', isoSrc, `${machine} downloads it into its own store.`), h('button', { type: 'submit' }, 'Add ISO'))));
+
+  main.replaceChildren(crumbs,
+    h('header', { class: 'cluster', 'data-justify': 'between' },
+      h('div', { class: 'cluster' }, h('h1', null, machine), badge),
+      h('div', { class: 'cluster' }, newBtn, refreshBtn)),
+    h('section', { class: 'card stack', 'aria-label': `Status of ${machine}` }, h('h2', null, 'Status'), statusBody, h('div', { class: 'cluster' }, installer.btn), installer.out),
+    sections);
+  installer.label(status);
+  if (status) showStatus(status);
+  refreshAll(false);
+  return { wantStats: false, destroy() { destroyed = true; clearTimeout(listTimer); clearTimeout(isoTimer); for (const c of cards.values()) c.destroy(); } };
+}
+
 // ---------------------------------------------------------------- view: console (noVNC)
 function consoleView(name) {
   let rfb = null, destroyed = false, retry = 0, retryTimer = null, connected = false, connecting = false;
@@ -974,15 +1591,25 @@ function render(message) {
   if (route.view === 'console') { document.title = `${route.name} console · hqvm`; current = consoleView(route.name); }
   else if (route.view === 'vm') { document.title = `${route.name} · hqvm`; current = vmView(route.name); }
   else if (route.view === 'isos') { document.title = 'ISOs · hqvm'; current = isosView(); }
+  else if (route.view === 'fleet') { document.title = `${route.machine || 'Fleet'} · hqvm`; current = route.machine ? fleetMachineView(route.machine) : fleetView(); }
   else { document.title = 'hqvm'; current = listView(); }
   current?.update?.();
   if (!pollTimer) startPolling();
   poll();
   if (route.view !== 'console') window.scrollTo(0, 0);
+  if (route.openNew) {
+    // #new is a one-shot command (the desktop app's "New VM" menu item): drop it so it can fire again.
+    history.replaceState(null, '', location.pathname + location.search);
+    createDialog();
+  }
 }
 
 $('#signout').addEventListener('click', () => signOut());
 window.addEventListener('hashchange', () => render());
+window.addEventListener('hqvm:new-vm', () => {
+  if (!session.key || document.querySelector('dialog[open]')) return;
+  if (readHash().view === 'console') location.hash = '#new'; else createDialog();
+});
 window.addEventListener('unhandledrejection', (e) => { if (!(e.reason instanceof AuthError)) toast(e.reason?.message || 'Something went wrong.', 'danger'); });
 
 if ('serviceWorker' in navigator && window.isSecureContext) {
