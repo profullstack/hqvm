@@ -13,7 +13,10 @@ jobs:
         with: { node-version: 24, registry-url: 'https://registry.npmjs.org' }
       - run: pnpm install --frozen-lockfile
       - run: pnpm build && pnpm test
-      # Skip when this version is already on npm (a hand publish, or a re-run).
-      - run: npm view "@profullstack/hqvm@$(node -p "require('./package.json').version")" version >/dev/null 2>&1 && echo 'already published' || npm publish --access public
+      # A version that is already on npm (published by hand, or still propagating: E409) is success.
+      - run: |
+          v=$(node -p "require('./package.json').version")
+          if npm view "@profullstack/hqvm@$v" version >/dev/null 2>&1; then echo "already published"; exit 0; fi
+          npm publish --access public 2>&1 | tee publish.log || grep -q E409 publish.log
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
