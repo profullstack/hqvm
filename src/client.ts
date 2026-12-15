@@ -37,9 +37,19 @@ export function remoteClient(url: string, key: string): Client {
   };
 }
 
+/** Every call runs on a W3BS Fleet machine through `w3bs fleet run`. */
+export function fleetClient(machine: string): Client {
+  return {
+    where: `fleet:${machine}`,
+    call: (op, args) => call('fleet_call', { machine, op, args: args ?? {} }) as Promise<any>,
+    stats: async () => ({ host: await call('fleet_call', { machine, op: 'host' }), history: {} }),
+  };
+}
+
 /** Flags, then env (HQVM_URL + HQVM_KEY), then `hqvm login`'s saved server, else this machine. */
-export async function pickClient(o: { url?: string; key?: string; local?: boolean } = {}): Promise<Client> {
+export async function pickClient(o: { url?: string; key?: string; local?: boolean; on?: string } = {}): Promise<Client> {
   if (o.local) return localClient();
+  if (o.on) return fleetClient(o.on);
   const url = o.url || process.env.HQVM_URL;
   const key = o.key || process.env.HQVM_KEY;
   if (url) { if (!key) throw new Error('a remote server needs a key: --key or HQVM_KEY'); return remoteClient(url, key); }

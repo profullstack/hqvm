@@ -1,0 +1,13 @@
+#!/bin/sh
+# hqvm command line tool, bundled with the hqvm desktop app. It runs the CLI with the app's own
+# Node (Electron in ELECTRON_RUN_AS_NODE mode), so there is no system Node to install.
+# The deb links /usr/bin/hqvm here; "Install hqvm command line tool" in the app writes a copy
+# with absolute paths to ~/.local/bin/hqvm.
+self="$0"
+while [ -L "$self" ]; do
+  target=$(readlink "$self")
+  case "$target" in /*) self="$target" ;; *) self="$(dirname "$self")/$target" ;; esac
+done
+res=$(cd "$(dirname "$self")/.." && pwd)
+if [ -x "$res/../hqvm-desktop" ]; then app="$res/../hqvm-desktop"; else app="$res/../MacOS/hqvm"; fi
+ELECTRON_RUN_AS_NODE=1 exec "$app" "$res/bin/hqvm-cli.cjs" "$@"

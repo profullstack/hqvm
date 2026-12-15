@@ -1,0 +1,73 @@
+name: desktop
+
+# Builds the hqvm desktop app (apps/desktop): AppImage + deb on Linux, dmg on macOS.
+# On a v* tag the files are attached to that GitHub release.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, name: linux, flag: --linux }
+          - { os: macos-latest, name: macos, flag: --mac }
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build @profullstack/hqvm (repo root)
+        run: corepack enable && pnpm install --frozen-lockfile && pnpm build
+
+      - name: Install desktop dependencies
+        working-directory: apps/desktop
+        run: npm ci
+
+      # "dist" stages the root package into apps/desktop/cli (production deps only) and runs electron-builder.
+      - name: Build desktop app
+        working-directory: apps/desktop
+        run: npm run dist -- ${{ matrix.flag }} --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: Smoke test the bundled CLI (Linux)
+        if: runner.os == 'Linux'
+        working-directory: apps/desktop
+        run: |
+          ELECTRON_RUN_AS_NODE=1 release/linux-unpacked/hqvm-desktop release/linux-unpacked/resources/bin/hqvm-cli.cjs --version
+          ELECTRON_RUN_AS_NODE=1 release/linux-unpacked/hqvm-desktop release/linux-unpacked/resources/bin/hqvm-cli.cjs ls
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hqvm-desktop-${{ matrix.name }}
+          path: |
+            apps/desktop/release/*.AppImage
+            apps/desktop/release/*.deb
+            apps/desktop/release/*.dmg
+          if-no-files-found: error
+          retention-days: 1 # org rule: artifact storage is billed
+
+      - name: Attach to the GitHub release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            apps/desktop/release/*.AppImage
+            apps/desktop/release/*.deb
+            apps/desktop/release/*.dmg
+          fail_on_unmatched_files: false

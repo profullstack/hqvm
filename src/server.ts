@@ -78,7 +78,8 @@ export async function serve(o: ServeOpts = {}): Promise<{ server: http.Server; u
   });
   const v1 = new Hono();
   v1.get('/ops', (c) => c.json(Object.entries(ops).map(([name, o]) => ({ name, description: o.description, write: o.write }))));
-  v1.post('/rpc', async (c) => { const b = await c.req.json(); return c.json({ result: await call(b.op, b.args) }); });
+  // `on` runs the operation on a W3BS Fleet machine instead of this one.
+  v1.post('/rpc', async (c) => { const b = await c.req.json(); return c.json({ result: b.on ? await call('fleet_call', { machine: b.on, op: b.op, args: b.args }) : await call(b.op, b.args) }); });
   v1.get('/host', async (c) => c.json(await core.host()));
   v1.get('/stats', async (c) => c.json({ host: await core.host(), history: Object.fromEntries(sampler.history) }));
   v1.get('/vms', async (c) => c.json(await core.list()));

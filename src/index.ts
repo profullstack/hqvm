@@ -7,3 +7,5 @@ export type { Client } from './client.ts';
 export { buildMcp, runStdioMcp } from './mcp.ts';
 export { qmp, hmp } from './qmp.ts';
 export { VERSION } from './version.ts';
+export * from './fleet.ts';
+export { fleetClient } from './client.ts';

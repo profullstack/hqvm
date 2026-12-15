@@ -10,6 +10,7 @@ export interface CatalogEntry { id: string; title: string; url: string; note?: s
 
 /** A short list of installer ISOs with stable URLs. Any other ISO works by URL or path. */
 export const CATALOG: CatalogEntry[] = [
+  { id: 'w3bs-os', title: 'W3BS OS 1.2.8 (w3bs.org/os, Alpine based, with the installer)', url: 'https://github.com/profullstack/w3bs.org/releases/download/os-v1.2.8/w3bs-os-1.2.8-amd64.iso' },
   { id: 'alpine', title: 'Alpine Linux 3.21 (virt, 64 MB)', url: 'https://dl-cdn.alpinelinux.org/alpine/v3.21/releases/x86_64/alpine-virt-3.21.0-x86_64.iso' },
   { id: 'alpine-standard', title: 'Alpine Linux 3.21 (standard)', url: 'https://dl-cdn.alpinelinux.org/alpine/v3.21/releases/x86_64/alpine-standard-3.21.0-x86_64.iso' },
   { id: 'ubuntu-server', title: 'Ubuntu Server 24.04 LTS', url: 'https://releases.ubuntu.com/24.04/ubuntu-24.04.3-live-server-amd64.iso' },

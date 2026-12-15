@@ -12,6 +12,7 @@ const program = new Command();
 program.name('hqvm').description('QEMU VM manager: CLI, TUI, MCP, API and PWA in one binary.').version(VERSION)
   .option('--url <url>', 'talk to a remote hqvm server (or HQVM_URL)')
   .option('--key <key>', 'key for the remote server (or HQVM_KEY)')
+  .option('--on <machine>', 'run on a machine in your W3BS Fleet (w3bs.org/fleet), e.g. --on apps.buffalo')
   .option('--local', 'ignore any saved remote and manage this machine')
   .option('--json', 'print JSON');
 
@@ -117,6 +118,26 @@ program.command('host').description('host facts: KVM, QEMU, CPU, memory').action
   console.log(`${h.hostname}: ${h.qemu || 'QEMU NOT FOUND (install qemu-system-x86)'}\n  accel: ${h.accel === 'tcg' ? 'tcg (no hardware acceleration: VMs will be slow; on Linux add yourself to the kvm group)' : h.accel}   cpus: ${h.cpus}   memory: ${h.freeMemoryMb}/${h.memoryMb} MB free   load: ${h.load.join(' ')}\n  vms: ${h.running} running of ${h.vms}   data: ${h.home}`);
 }));
 
+const fl = program.command('fleet').description('your W3BS Fleet (w3bs.org/fleet): see which machines can run VMs, install hqvm on them');
+const local = () => pickClient({ local: true });
+const showStatus = (s: any) => json() ? out(s) : console.log(`${s.machine}: hqvm ${s.hqvm || '-'}   ${s.qemu || 'no QEMU'}   kvm ${s.kvm ? 'yes' : 'no'}   node ${s.node || '-'}${s.vms != null ? `   vms ${s.running}/${s.vms} running` : ''}${s.hint ? `\n  -> ${s.hint}` : ''}`);
+fl.command('ls').description('machines in your fleet').option('-s, --status', 'also probe each machine that allows commands for hqvm, QEMU and KVM').action(act(async (o) => {
+  const c = await local();
+  const ms = await c.call('fleet_list');
+  const st: Record<string, any> = {};
+  if (o.status) await Promise.all(ms.filter((m: any) => m.online && m.canRun).map(async (m: any) => { try { st[m.name] = await c.call('fleet_status', { machine: m.name }); } catch (e: any) { st[m.name] = { hint: e.message }; } }));
+  if (json()) return out(ms.map((m: any) => ({ ...m, status: st[m.name] })));
+  table([['MACHINE', 'ONLINE', 'RUN COMMANDS', ...(o.status ? ['HQVM', 'KVM', 'VMS', 'NOTE'] : [])], ...ms.map((m: any) => { const s = st[m.name]; return [m.name, m.online ? 'yes' : 'no', m.canRun ? 'yes' : 'no (grant at w3bs.org/fleet)', ...(o.status ? [s?.hqvm || '-', s ? (s.kvm ? 'yes' : 'no') : '-', s?.vms != null ? `${s.running}/${s.vms}` : '-', s?.hint || ''] : [])]; })]);
+  if (!json()) console.log('\nRun any command on a machine: hqvm --on <machine> ls | create | start ...');
+}));
+fl.command('status <machine>').description('hqvm, QEMU and KVM on one machine').action(act(async (m) => showStatus(await (await local()).call('fleet_status', { machine: m }))));
+fl.command('install <machine>').description('install or upgrade hqvm on a fleet machine').action(act(async (m) => showStatus(await (await local()).call('fleet_install', { machine: m }))));
+program.command('call <op> [json]').description('call any operation by name with JSON arguments; prints {"result": ...} or {"error": ...}').option('--b64 <base64>', 'arguments as base64 JSON')
+  .action(async (op, js, o) => {
+    try { console.log(JSON.stringify({ result: await (await client()).call(op, JSON.parse(o.b64 ? Buffer.from(o.b64, 'base64').toString('utf8') : js || '{}')) })); }
+    catch (e: any) { console.log(JSON.stringify({ error: e.message || String(e) })); process.exitCode = 1; }
+  });
+
 program.command('serve').description('run the API, the PWA and MCP-over-HTTP').option('-p, --port <port>', 'port', process.env.HQVM_PORT || '7780').option('-H, --host <host>', 'bind address (0.0.0.0 to reach it from other devices)', process.env.HQVM_HOST || '127.0.0.1')
   .action(act(async (o) => {
     const { serve } = await import('./server.ts');
@@ -138,4 +159,4 @@ program.command('logout').description('go back to managing this machine').action
 void configDir;
 
 if (process.argv.length <= 2 && process.stdout.isTTY) process.argv.push('tui');
-program.parseAsync();
+program.parseAsync(process.argv, { from: 'node' });
