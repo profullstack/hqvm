@@ -6,6 +6,7 @@ import { pickClient, remoteFile, savedRemote } from './client.ts';
 import type { Client } from './client.ts';
 import { configDir, ensureDirs } from './paths.ts';
 import { VERSION } from './version.ts';
+import { parseMb, parseGb, parseForward } from './parse.ts';
 
 const program = new Command();
 program.name('hqvm').description('QEMU VM manager: CLI, TUI, MCP, API and PWA in one binary.').version(VERSION)
@@ -18,18 +19,6 @@ const client = (): Promise<Client> => pickClient(program.opts());
 const json = () => !!program.opts().json;
 const out = (v: unknown) => console.log(JSON.stringify(v, null, 2));
 
-/** "2G", "512M", "2048" (MB) -> MB */
-export function parseMb(s: string): number {
-  const m = /^(\d+(?:\.\d+)?)\s*([gGmM])?[bB]?$/.exec(String(s).trim());
-  if (!m) throw new Error(`bad memory size "${s}" (try 2G or 512M)`);
-  return Math.round(Number(m[1]) * (m[2] && m[2].toLowerCase() === 'g' ? 1024 : 1));
-}
-const parseGb = (s: string) => { const n = Number(String(s).replace(/[gG][bB]?$/, '')); if (!(n >= 1)) throw new Error(`bad disk size "${s}" (GB)`); return Math.floor(n); };
-export function parseForward(s: string) {
-  const m = /^(?:(\d+):)?(\d+)(?:\/(tcp|udp))?$/.exec(s);
-  if (!m) throw new Error(`bad forward "${s}" (use host:guest, e.g. 8080:80, or just 80 for a free host port)`);
-  return { host: m[1] ? Number(m[1]) : 0, guest: Number(m[2]), proto: (m[3] || 'tcp') as 'tcp' | 'udp' };
-}
 const collect = (v: string, acc: string[]) => [...acc, v];
 const bytes = (n: number) => n >= 1 << 30 ? (n / (1 << 30)).toFixed(1) + 'G' : n >= 1 << 20 ? (n / (1 << 20)).toFixed(0) + 'M' : n + 'B';
 
@@ -125,7 +114,7 @@ program.command('ssh <vm> [user]').description('ssh into the VM through its forw
 program.command('host').description('host facts: KVM, QEMU, CPU, memory').action(act(async () => {
   const h = await (await client()).call('host');
   if (json()) return out(h);
-  console.log(`${h.hostname}: ${h.qemu || 'QEMU NOT FOUND (install qemu-system-x86)'}\n  accel: ${h.kvm ? 'kvm' : 'tcg (no /dev/kvm access: VMs will be slow)'}   cpus: ${h.cpus}   memory: ${h.freeMemoryMb}/${h.memoryMb} MB free   load: ${h.load.join(' ')}\n  vms: ${h.running} running of ${h.vms}   data: ${h.home}`);
+  console.log(`${h.hostname}: ${h.qemu || 'QEMU NOT FOUND (install qemu-system-x86)'}\n  accel: ${h.accel === 'tcg' ? 'tcg (no hardware acceleration: VMs will be slow; on Linux add yourself to the kvm group)' : h.accel}   cpus: ${h.cpus}   memory: ${h.freeMemoryMb}/${h.memoryMb} MB free   load: ${h.load.join(' ')}\n  vms: ${h.running} running of ${h.vms}   data: ${h.home}`);
 }));
 
 program.command('serve').description('run the API, the PWA and MCP-over-HTTP').option('-p, --port <port>', 'port', process.env.HQVM_PORT || '7780').option('-H, --host <host>', 'bind address (0.0.0.0 to reach it from other devices)', process.env.HQVM_HOST || '127.0.0.1')

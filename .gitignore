@@ -5,3 +5,4 @@ dist
 apps/*/node_modules
 apps/desktop/release
 apps/desktop/app
+apps/site/dist

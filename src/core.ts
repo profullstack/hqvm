@@ -31,7 +31,7 @@ export type VmState = 'running' | 'paused' | 'stopped';
 export interface VmInfo extends VmConfig {
   state: VmState;
   pid: number | null;
-  accel: 'kvm' | 'tcg';
+  accel: Accel;
   diskBytes: number;
   startedAt: string | null;
 }
@@ -62,6 +62,14 @@ function save(cfg: VmConfig) {
 
 export function hasKvm(): boolean {
   try { fs.accessSync('/dev/kvm', fs.constants.R_OK | fs.constants.W_OK); return true; } catch { return false; }
+}
+export type Accel = 'kvm' | 'hvf' | 'tcg';
+/** KVM on Linux, Hypervisor.framework on an Intel Mac (x86 guests cannot use it on Apple silicon), else software emulation. */
+export function accel(): Accel {
+  if (process.env.HQVM_ACCEL === 'kvm' || process.env.HQVM_ACCEL === 'hvf' || process.env.HQVM_ACCEL === 'tcg') return process.env.HQVM_ACCEL;
+  if (hasKvm()) return 'kvm';
+  if (process.platform === 'darwin' && process.arch === 'x64') return 'hvf';
+  return 'tcg';
 }
 
 function pidOf(name: string): number | null {
@@ -99,7 +107,7 @@ async function info(name: string): Promise<VmInfo> {
   let diskBytes = 0, startedAt: string | null = null;
   try { diskBytes = fs.statSync(f(name, 'disk.qcow2')).blocks * 512; } catch { /* none */ }
   if (pid) try { startedAt = fs.statSync(f(name, 'pid')).mtime.toISOString(); } catch { /* none */ }
-  return { ...cfg, state, pid, accel: hasKvm() ? 'kvm' : 'tcg', diskBytes, startedAt };
+  return { ...cfg, state, pid, accel: accel(), diskBytes, startedAt };
 }
 
 export async function list(): Promise<VmInfo[]> {
@@ -148,12 +156,12 @@ function ovmf(): { code: string; vars: string } {
 }
 
 /** The qemu command line for a VM. Exported so tests can check it without starting anything. */
-export function qemuArgs(cfg: VmConfig, kvm = hasKvm()): string[] {
+export function qemuArgs(cfg: VmConfig, acc: Accel = accel()): string[] {
   const n = cfg.name;
   const bootDisk = cfg.boot === 'cdrom' ? 2 : 1;
   const bootCd = cfg.boot === 'cdrom' ? 1 : 2;
   const a = [
-    '-name', n, '-machine', `q35,accel=${kvm ? 'kvm' : 'tcg'}`, '-cpu', kvm ? 'host' : 'max',
+    '-name', n, '-machine', `q35,accel=${acc}`, '-cpu', acc === 'tcg' ? 'max' : 'host',
     '-smp', String(cfg.cpus), '-m', String(cfg.memoryMb),
     '-drive', `if=none,id=hd0,file=${f(n, 'disk.qcow2')},format=qcow2,discard=unmap`,
     '-device', `${cfg.compat ? 'ide-hd' : 'virtio-blk-pci'},drive=hd0,bootindex=${bootDisk}`,
@@ -337,13 +345,13 @@ export function charKeys(ch: string): string[] {
   if (SHIFTED[ch]) return ['shift', SHIFTED[ch]];
   throw new Error(`cannot type character ${JSON.stringify(ch)} (US ASCII only)`);
 }
-const sendCombo = (sock: string, keys: string[]) => qmp(sock, 'send-key', { keys: keys.map((k) => ({ type: 'qcode', data: k })), 'hold-time': 40 });
+const sendCombo = (sock: string, keys: string[]) => qmp(sock, 'send-key', { keys: keys.map((k) => ({ type: 'qcode', data: k })), 'hold-time': 30 });
 
 /** Type text into the VM as keystrokes (US layout). "\n" is Enter. */
 export async function typeText(a: { name: string; text: string }): Promise<{ typed: number }> {
   const sock = running(a.name);
   const combos = [...a.text].map(charKeys);
-  for (const c of combos) { await sendCombo(sock, c); await sleep(25); }
+  for (const c of combos) { await sendCombo(sock, c); await sleep(70); }
   return { typed: combos.length };
 }
 /** Press key combos, e.g. ["ctrl-alt-delete", "ret", "f2"]. Names are QEMU qcodes joined by "-". */
@@ -402,12 +410,12 @@ export class Sampler {
   }
 }
 
-export async function host(): Promise<{ hostname: string; kvm: boolean; qemu: string | null; cpus: number; memoryMb: number; freeMemoryMb: number; load: number[]; home: string; vms: number; running: number }> {
+export async function host(): Promise<{ hostname: string; kvm: boolean; accel: Accel; qemu: string | null; cpus: number; memoryMb: number; freeMemoryMb: number; load: number[]; home: string; vms: number; running: number }> {
   let qemu: string | null = null;
   try { qemu = (await run(QEMU(), ['--version'])).stdout.split('\n')[0]; } catch { /* missing */ }
   const vms = await list();
   return {
-    hostname: os.hostname(), kvm: hasKvm(), qemu, cpus: os.cpus().length,
+    hostname: os.hostname(), kvm: hasKvm(), accel: accel(), qemu, cpus: os.cpus().length,
     memoryMb: Math.round(os.totalmem() / 1048576), freeMemoryMb: Math.round(os.freemem() / 1048576),
     load: os.loadavg().map((n) => Math.round(n * 100) / 100), home: vmsDir(), vms: vms.length, running: vms.filter((v) => v.state !== 'stopped').length,
   };
