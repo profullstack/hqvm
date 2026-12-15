@@ -132,6 +132,16 @@ fl.command('ls').description('machines in your fleet').option('-s, --status', 'a
 }));
 fl.command('status <machine>').description('hqvm, QEMU and KVM on one machine').action(act(async (m) => showStatus(await (await local()).call('fleet_status', { machine: m }))));
 fl.command('install <machine>').description('install or upgrade hqvm on a fleet machine').action(act(async (m) => showStatus(await (await local()).call('fleet_install', { machine: m }))));
+const showConn = (c: any) => json() ? out(c) : console.log(`CoinPay: ${c.coinpay ? `${c.coinpay.name || 'connected'} (${c.coinpay.sub})` : 'not connected  (hqvm connect coinpay)'}\nW3BS:    ${c.w3bs ? `@${c.w3bs.username}` : 'not connected  (hqvm connect w3bs)'}`);
+program.command('connect [provider]').description('connect an account: coinpay (OAuth 2.1 sign-in to this hqvm) or w3bs (your fleet); no argument shows what is connected').action(act(async (provider) => {
+  const cn = await import('./connect.ts');
+  if (provider === 'coinpay') { const c = await cn.connectCoinpay(); if (!json()) console.error(`Connected CoinPay account ${c.name || c.sub}. "Sign in with CoinPay" now works on this machine's hqvm serve.`); }
+  else if (provider === 'w3bs') { const w = await cn.connectW3bs(); if (!json()) console.error(`Connected W3BS account @${w.username}. Try: hqvm fleet ls --status`); }
+  else if (provider) throw new Error(`unknown provider "${provider}": use coinpay or w3bs`);
+  showConn(cn.connections());
+}));
+program.command('disconnect <provider>').description('disconnect coinpay or w3bs').action(act(async (provider) => showConn(await (await pickClient({ local: true })).call('disconnect', { provider }))));
+program.command('whoami').description('connected accounts').action(act(async () => showConn(await (await client()).call('connections'))));
 program.command('call <op> [json]').description('call any operation by name with JSON arguments; prints {"result": ...} or {"error": ...}').option('--b64 <base64>', 'arguments as base64 JSON')
   .action(async (op, js, o) => {
     try { console.log(JSON.stringify({ result: await (await client()).call(op, JSON.parse(o.b64 ? Buffer.from(o.b64, 'base64').toString('utf8') : js || '{}')) })); }

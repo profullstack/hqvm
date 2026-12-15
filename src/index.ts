@@ -9,3 +9,4 @@ export { qmp, hmp } from './qmp.ts';
 export { VERSION } from './version.ts';
 export * from './fleet.ts';
 export { fleetClient } from './client.ts';
+export { connections, connectCoinpay, connectW3bs, disconnect } from './connect.ts';
