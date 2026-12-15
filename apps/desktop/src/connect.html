@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Connect to another server</title>
+<style>
+  :root { color-scheme: light dark; font: 14px/1.45 system-ui, sans-serif; }
+  body { margin: 0; padding: 20px 22px; }
+  h1 { font-size: 16px; margin: 0 0 4px; }
+  p { margin: 0 0 14px; opacity: .75; }
+  label { display: block; font-weight: 600; margin: 12px 0 4px; }
+  input { width: 100%; box-sizing: border-box; padding: 8px 10px; font: inherit; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); border-radius: 6px; background: transparent; color: inherit; }
+  input:focus-visible, button:focus-visible { outline: 2px solid #0ea5e9; outline-offset: 1px; }
+  .row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+  button { font: inherit; padding: 7px 16px; border-radius: 6px; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); background: transparent; color: inherit; }
+  button[type=submit] { background: #0ea5e9; border-color: #0ea5e9; color: #fff; font-weight: 600; }
+  #err { color: #e5484d; min-height: 1.45em; margin-top: 10px; }
+</style>
+<form id="f">
+  <h1>Connect to another server</h1>
+  <p>Manage VMs on another machine running <code>hqvm serve</code>. Get its key there with <code>hqvm key</code>.</p>
+  <label for="url">Server URL</label>
+  <input id="url" type="url" required placeholder="http://192.168.1.20:7780" autofocus>
+  <label for="key">Key</label>
+  <input id="key" type="password" required placeholder="hqvm_..." autocomplete="off">
+  <div id="err" role="alert"></div>
+  <div class="row">
+    <button type="button" id="cancel">Cancel</button>
+    <button type="submit" id="go">Connect</button>
+  </div>
+</form>
+<script>
+  const $ = (id) => document.getElementById(id);
+  $('cancel').onclick = () => hqvmConnect.cancel();
+  addEventListener('keydown', (e) => { if (e.key === 'Escape') hqvmConnect.cancel(); });
+  $('f').onsubmit = async (e) => {
+    e.preventDefault();
+    $('err').textContent = '';
+    $('go').disabled = true;
+    const r = await hqvmConnect.submit($('url').value.trim(), $('key').value.trim());
+    $('go').disabled = false;
+    if (r && r.error) $('err').textContent = r.error;
+  };
+</script>
+</html>

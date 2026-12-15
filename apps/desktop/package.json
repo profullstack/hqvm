@@ -1,0 +1,24 @@
+{
+  "name": "hqvm-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "QEMU VM manager: desktop app with the hqvm command line tool bundled.",
+  "author": "Profullstack, Inc. <hello@profullstack.com>",
+  "homepage": "https://hqvm.pwa.pit.world",
+  "license": "MIT",
+  "type": "module",
+  "main": "src/main.mjs",
+  "desktopName": "hqvm-desktop.desktop",
+  "scripts": {
+    "stage": "node scripts/stage.mjs",
+    "start": "electron .",
+    "icon": "node scripts/icon.mjs",
+    "pack": "npm run stage && electron-builder --config electron-builder.config.cjs --dir",
+    "dist": "npm run stage && electron-builder --config electron-builder.config.cjs",
+    "clean": "node -e \"for (const d of ['cli','release']) fs.rmSync(d,{recursive:true,force:true})\""
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  }
+}

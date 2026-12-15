@@ -1,0 +1,66 @@
+{
+  "name": "@profullstack/hqvm",
+  "version": "0.1.0",
+  "description": "QEMU VM manager with a CLI, TUI, MCP server, HTTP API and PWA. ISO boot, snapshots, port forwards and a browser console.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/profullstack/hqvm.git"
+  },
+  "homepage": "https://hqvm.pwa.pit.world",
+  "bin": {
+    "hqvm": "dist/cli.js"
+  },
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "web",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p .",
+    "test": "node --test --experimental-strip-types test/*.test.ts",
+    "prepublishOnly": "npm run build"
+  },
+  "keywords": [
+    "qemu",
+    "kvm",
+    "vm",
+    "virtual-machine",
+    "mcp",
+    "tui",
+    "cli",
+    "novnc",
+    "iso"
+  ],
+  "dependencies": {
+    "@hono/node-server": "^1.13.7",
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "@novnc/novnc": "1.7.0",
+    "@profullstack/charts": "^0.3.0",
+    "@profullstack/css": "^0.6.3",
+    "@profullstack/hqtui": "^0.17.0",
+    "commander": "^12.1.0",
+    "hono": "^4.6.14",
+    "ws": "^8.18.0",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@profullstack/footer": "^0.7.13",
+    "@types/node": "^22.10.0",
+    "@types/ws": "^8.5.13",
+    "typescript": "^5.7.2"
+  }
+}
