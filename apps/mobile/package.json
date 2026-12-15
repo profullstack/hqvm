@@ -1,6 +1,6 @@
 {
   "name": "hqvm-mobile",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "main": "expo-router/entry",
   "dependencies": {
     "@expo/metro-runtime": "~58.0.19",
