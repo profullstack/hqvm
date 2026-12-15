@@ -105,8 +105,8 @@ export async function serve(o: ServeOpts = {}): Promise<{ server: http.Server; u
     const body = await c.req.json().catch(() => ({}));
     return c.json(await call(action, { ...body, name: c.req.param('name') }));
   });
-  v1.get('/isos', (c) => c.json(call('iso_list', {})));
-  v1.get('/isos/catalog', (c) => c.json(call('iso_catalog', {})));
+  v1.get('/isos', async (c) => c.json(await call('iso_list', {})));
+  v1.get('/isos/catalog', async (c) => c.json(await call('iso_catalog', {})));
   v1.post('/isos', async (c) => {
     // Downloads can take minutes: start it and answer at once. GET /isos shows progress.
     const b = await c.req.json();

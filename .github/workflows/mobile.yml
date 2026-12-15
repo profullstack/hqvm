@@ -1,0 +1,88 @@
+name: mobile
+
+# Builds the Android APK of apps/mobile with plain Gradle (no EAS account needed).
+# The release build is signed with the debug keystore that `expo prebuild` generates: fine for
+# sideloading, NOT for the Play Store, and each CI run makes a new keystore, so one build cannot
+# be installed over another without uninstalling first. Add a real upload keystore before publishing.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mobile-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/mobile/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Version
+        id: v
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          if [ "$REF_TYPE" = tag ]; then version="${REF_NAME#v}"; else version="$(node -p "require('./app.json').expo.version")"; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          # Stamp the build (CI workspace only): the tag is the version, the run number the versionCode.
+          VERSION="$version" node -e '
+            const fs = require("fs");
+            const j = JSON.parse(fs.readFileSync("app.json", "utf8"));
+            j.expo.version = process.env.VERSION;
+            j.expo.android.versionCode = Number(process.env.RUN_NUMBER);
+            fs.writeFileSync("app.json", JSON.stringify(j, null, 2) + "\n");
+          '
+
+      - run: npm ci
+
+      - run: npx tsc --noEmit
+
+      - name: Generate the android project
+        run: npx expo prebuild --platform android --no-install
+
+      - name: Build the APK
+        working-directory: apps/mobile/android
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Name the APK
+        run: cp android/app/build/outputs/apk/release/app-release.apk "hqvm-${{ steps.v.outputs.version }}.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hqvm-${{ steps.v.outputs.version }}-apk
+          path: apps/mobile/hqvm-${{ steps.v.outputs.version }}.apk
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Attach to the GitHub release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # Another workflow may create the release for this tag first: either order works.
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "$TAG" --generate-notes || true
+          gh release upload "$TAG" "hqvm-${{ steps.v.outputs.version }}.apk" --clobber
