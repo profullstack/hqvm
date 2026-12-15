@@ -1,0 +1,60 @@
+/* hqvm app styles: only what @profullstack/css does not cover. Tokens only, no second palette. */
+@layer app {
+  body { min-block-size: 100dvh; padding-block-end: env(safe-area-inset-bottom); }
+  #appbar { padding-block: var(--pf-space-3); padding-block-start: max(var(--pf-space-3), env(safe-area-inset-top)); }
+  .brand { align-items: center; color: inherit; display: inline-flex; gap: var(--pf-space-2); text-decoration: none; }
+  #appbar nav a[aria-current="page"] { font-weight: 700; text-decoration: underline; text-underline-offset: 0.3em; }
+  #main:focus { outline: none; }
+  #main.section { padding-block: var(--pf-space-5) var(--pf-space-7); }
+  #main h1 { font-size: var(--pf-text-xl); overflow-wrap: anywhere; }
+  #main h2 { font-size: var(--pf-text-lg); }
+  [hidden] { display: none !important; }
+
+  /* Facts list on cards and detail. */
+  dl.facts { display: grid; gap: var(--pf-space-1) var(--pf-space-3); grid-template-columns: max-content minmax(0, 1fr); margin: 0; }
+  dl.facts dt { color: var(--pf-color-ink-muted); font-size: var(--pf-text-sm); }
+  dl.facts dd { margin: 0; overflow-wrap: anywhere; }
+  code, pre, .mono { font-family: var(--pf-font-mono); font-size: var(--pf-text-sm); }
+
+  /* VM screen thumbnail and preview. */
+  .screen { aspect-ratio: 4 / 3; background: #000; border: 1px solid var(--pf-color-border); border-radius: var(--pf-radius-sm); display: grid; inline-size: 100%; overflow: hidden; padding: 0; place-items: center; }
+  .screen img { block-size: 100%; inline-size: 100%; object-fit: contain; }
+  .screen span { color: var(--pf-color-ink-muted); font-size: var(--pf-text-sm); }
+  button.screen { cursor: pointer; }
+
+  .vm-card h2 { font-size: var(--pf-text-lg); overflow-wrap: anywhere; }
+  .vm-card .spark { min-block-size: 2.5rem; }
+  .card > .cluster > button, .card > .cluster > .button { flex: 0 1 auto; }
+  .chart-box { min-inline-size: 0; }
+  .row-form { align-items: end; display: flex; flex-wrap: wrap; gap: var(--pf-space-2); }
+  .row-form > div { flex: 1 1 12rem; min-inline-size: 0; }
+  .table-wrap { overflow-x: auto; }
+  .copy-line { align-items: center; display: flex; flex-wrap: wrap; gap: var(--pf-space-2); }
+  .copy-line code { overflow-wrap: anywhere; }
+  pre.log { background: var(--pf-color-canvas); border: 1px solid var(--pf-color-border); border-radius: var(--pf-radius-sm); margin: 0; max-block-size: 22rem; overflow: auto; padding: var(--pf-space-3); white-space: pre-wrap; word-break: break-word; }
+  dialog { inline-size: min(40rem, calc(100vw - 2rem)); max-block-size: calc(100dvh - 2rem); overflow: auto; }
+  progress { inline-size: 100%; }
+
+  /* Console: the whole viewport, one slim toolbar, nothing else. */
+  html[data-view="console"], html[data-view="console"] body { block-size: 100dvh; overflow: hidden; padding: 0; }
+  html[data-view="console"] #main { block-size: 100dvh; display: block; margin: 0; max-inline-size: none; padding: 0; }
+  .console { background: #000; block-size: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); }
+  .console-bar { align-items: center; background: var(--pf-color-surface); border-block-end: 1px solid var(--pf-color-border); display: flex; gap: var(--pf-space-2); overflow-x: auto; padding: var(--pf-space-1) var(--pf-space-2); padding-block-start: max(var(--pf-space-1), env(safe-area-inset-top)); scrollbar-width: thin; }
+  .console-bar > * { flex: none; }
+  .console-bar button, .console-bar .button { font-size: var(--pf-text-sm); min-block-size: 2.25rem; padding: 0 var(--pf-space-3); }
+  .console-bar .spacer { flex: 1 1 0; }
+  .console-stage { min-block-size: 0; position: relative; }
+  .console-screen { inset: 0; position: absolute; }
+  .console-overlay { align-content: center; background: rgb(0 0 0 / 70%); color: #fff; display: grid; gap: var(--pf-space-3); inset: 0; justify-items: center; padding: var(--pf-space-4); position: absolute; text-align: center; z-index: 2; }
+  #type-pop { inline-size: min(28rem, calc(100vw - 1rem)); }
+  #type-pop textarea { font-family: var(--pf-font-mono); min-block-size: 6rem; }
+
+  @media (max-width: 30rem) {
+    #appbar { gap: var(--pf-space-2); }
+    #server-name { display: none; }
+  }
+}
+@layer app {
+  /* noVNC centres its canvas; on a tall phone keep the screen under the toolbar instead. */
+  .console-screen canvas { margin-block-start: 0 !important; }
+}

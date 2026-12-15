@@ -63,7 +63,7 @@ const html = `<!doctype html>
 <meta property="og:url" content="${SITE}">
 <meta property="og:type" content="website">
 ${has('pwa-list.png') ? `<meta property="og:image" content="${SITE}assets/pwa-list.png">` : ''}
-<link rel="icon" href="/app/icon.svg" type="image/svg+xml">
+<link rel="icon" href="/app/icons/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/app/vendor/css/css/profullstack.css">
 <style>
   .hero { padding-block: var(--pf-space-8, 4rem) var(--pf-space-6, 2.5rem); }

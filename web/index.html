@@ -1,1 +1,43 @@
-<!doctype html><title>hqvm</title>
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>hqvm</title>
+  <meta name="description" content="hqvm: manage QEMU virtual machines from the browser.">
+  <meta name="theme-color" content="#101719">
+  <meta name="color-scheme" content="dark light">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="referrer" content="no-referrer">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <link rel="stylesheet" href="./vendor/css/css/profullstack.css">
+  <link rel="stylesheet" href="./app.css">
+  <script src="./vendor/charts/dist/charts.global.js" defer></script>
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header id="appbar" class="container cluster" data-justify="between" hidden>
+    <a href="#" class="brand" aria-label="hqvm home"><img src="./icons/icon.svg" alt="" width="28" height="28"><strong>hqvm</strong></a>
+    <nav aria-label="Main navigation">
+      <ul class="cluster" role="list">
+        <li><a href="#" data-nav="list">VMs</a></li>
+        <li><a href="#view=isos" data-nav="isos">ISOs</a></li>
+      </ul>
+    </nav>
+    <div class="cluster">
+      <span id="server-name" class="badge" title="Server"></span>
+      <button type="button" id="signout" data-variant="ghost">Sign out</button>
+    </div>
+  </header>
+  <div class="container"><p id="net" class="alert" data-tone="warning" role="alert" hidden></p></div>
+  <main id="main" class="container stack section" data-space="lg" tabindex="-1">
+    <p class="muted">Loading hqvm…</p>
+  </main>
+  <ol class="toasts" role="status" aria-live="polite" aria-label="Notifications"></ol>
+  <noscript><p class="container alert" data-tone="danger">hqvm needs JavaScript to talk to your server.</p></noscript>
+</body>
+</html>
