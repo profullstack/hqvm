@@ -96,4 +96,30 @@ test('create/update/clone/resize/snapshot/remove on a stopped VM (needs qemu-img
   await call('remove', { name: 'unit' }); await call('remove', { name: 'unit2' });
   assert.equal(((await call('list', {})) as any[]).length, 0);
 });
+test('a URL download reports bytes as they land and shows up in the ISO list with its total', async () => {
+  const http = await import('node:http');
+  const chunk = Buffer.alloc(64 * 1024, 1);
+  let release = () => {};
+  const srv = http.createServer((_req, res) => {
+    res.writeHead(200, { 'content-length': String(chunk.length * 4) });
+    res.write(chunk); res.write(chunk);
+    release = () => { res.write(chunk); res.end(chunk); };
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  const seen: { name: string; got: number; total: number }[] = [];
+  let mid: any;
+  const off = isos.onIsoProgress((p) => {
+    seen.push(p);
+    if (!mid && p.got > 0) { mid = isos.isoList().find((i) => i.name === 'big.iso'); release(); }
+  });
+  try {
+    const added = await isos.isoAdd(`http://127.0.0.1:${(srv.address() as any).port}/big.iso`);
+    assert.equal(added.bytes, chunk.length * 4);
+    assert.equal(mid.status, 'downloading');
+    assert.equal(mid.total, chunk.length * 4);
+    assert.ok(mid.bytes > 0 && mid.bytes < mid.total);
+    assert.deepEqual(seen.at(-1), { name: 'big.iso', got: chunk.length * 4, total: chunk.length * 4 });
+    assert.ok(seen.every((p, i) => i === 0 || p.got >= seen[i - 1].got));
+  } finally { off(); srv.close(); isos.isoRemove('big.iso'); }
+});
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));

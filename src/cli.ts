@@ -7,6 +7,7 @@ import type { Client } from './client.ts';
 import { configDir, ensureDirs } from './paths.ts';
 import { VERSION } from './version.ts';
 import { parseMb, parseGb, parseForward } from './parse.ts';
+import { reporter } from './progress.ts';
 
 const program = new Command();
 program.name('hqvm').description('QEMU VM manager: CLI, TUI, MCP, API and PWA in one binary.').version(VERSION)
@@ -19,6 +20,45 @@ program.name('hqvm').description('QEMU VM manager: CLI, TUI, MCP, API and PWA in
 const client = (): Promise<Client> => pickClient(program.opts());
 const json = () => !!program.opts().json;
 const out = (v: unknown) => console.log(JSON.stringify(v, null, 2));
+
+/**
+ * Run a call that may download an ISO, drawing a progress bar on stderr while it does.
+ * Local: the ISO store reports bytes as they land. Remote server: its ISO list is polled.
+ * Fleet (--on): each look costs one of 10 runs a minute, so it only says a download started.
+ */
+async function withProgress<T>(c: Client, mayDownload: boolean, run: () => Promise<T>): Promise<T> {
+  if (json()) return run();
+  if (c.where.startsWith('fleet:')) {
+    if (mayDownload) console.error(`downloading ISO on ${c.where.slice(6)}...`);
+    return run();
+  }
+  const bar = reporter();
+  let stop = () => {};
+  if (c.where === 'local') {
+    stop = (await import('./isos.ts')).onIsoProgress((p) => bar.update(p));
+  } else if (mayDownload) {
+    // Only ISOs that start downloading after this call are ours to report.
+    const before = new Set<string>();
+    let primed = false, busy = false;
+    const look = async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const l: any[] = await c.call('iso_list');
+        const live = l.filter((i) => i.status === 'downloading');
+        if (!primed) { primed = true; for (const i of live) before.add(i.name); }
+        const mine = live.find((i) => !before.has(i.name));
+        if (mine) bar.update({ name: mine.name, got: mine.bytes || 0, total: mine.total || 0, pct: mine.progress });
+      } catch { /* the call itself reports real errors */ } finally { busy = false; }
+    };
+    await look();
+    const timer = setInterval(look, 1000);
+    stop = () => clearInterval(timer);
+  }
+  try { return await run(); } finally { stop(); bar.done(); }
+}
+/** True when `src` is something the ISO store fetches (a URL or a catalog id), not a file already on disk. */
+const fetched = (src?: string) => !!src && (/^https?:\/\//i.test(src) || /^[a-z0-9][a-z0-9-]*$/.test(src));
 
 const collect = (v: string, acc: string[]) => [...acc, v];
 const bytes = (n: number) => n >= 1 << 30 ? (n / (1 << 30)).toFixed(1) + 'G' : n >= 1 << 20 ? (n / (1 << 20)).toFixed(0) + 'M' : n + 'B';
@@ -55,8 +95,7 @@ program.command('create <vm>').description('create a VM (give --iso to boot an i
   .option('--notes <text>').option('-s, --start', 'start it right away')
   .action(act(async (vm, o) => {
     const c = await client();
-    if (o.iso && /^https?:/.test(o.iso) && !json()) console.error('downloading ISO...');
-    showVm(await c.call('create', { name: vm, iso: o.iso, cpus: Number(o.cpus), memoryMb: parseMb(o.memory), diskGb: parseGb(o.disk), boot: o.boot, firmware: o.uefi ? 'uefi' : 'bios', compat: !!o.compat, forwards: o.forward.length ? o.forward.map(parseForward) : undefined, notes: o.notes, start: !!o.start }));
+    showVm(await withProgress(c, fetched(o.iso), () => c.call('create', { name: vm, iso: o.iso, cpus: Number(o.cpus), memoryMb: parseMb(o.memory), diskGb: parseGb(o.disk), boot: o.boot, firmware: o.uefi ? 'uefi' : 'bios', compat: !!o.compat, forwards: o.forward.length ? o.forward.map(parseForward) : undefined, notes: o.notes, start: !!o.start })));
   }));
 
 simple('start', 'start', 'start a VM');
@@ -83,9 +122,9 @@ iso.command('ls').description('ISOs in the store').action(act(async () => {
   table([['NAME', 'SIZE', 'STATUS'], ...l.map((i: any) => [i.name, bytes(i.bytes), i.status === 'downloading' ? `downloading ${i.progress}%` : 'ready'])]);
 }));
 iso.command('catalog').description('installer ISOs usable by id').action(act(async () => { const l = await (await client()).call('iso_catalog'); json() ? out(l) : table([['ID', 'TITLE'], ...l.map((i: any) => [i.id, i.title])]); }));
-iso.command('add <src>').description('add an ISO from a URL, catalog id or path').option('-n, --name <name>').action(act(async (src, o) => { const r = await (await client()).call('iso_add', { src, name: o.name }); json() ? out(r) : console.log(`${r.name}  ${bytes(r.bytes)}`); }));
+iso.command('add <src>').description('add an ISO from a URL, catalog id or path').option('-n, --name <name>').action(act(async (src, o) => { const c = await client(); const r = await withProgress(c, fetched(src), () => c.call('iso_add', { src, name: o.name })); json() ? out(r) : console.log(`${r.name}  ${bytes(r.bytes)}`); }));
 iso.command('rm <name>').description('delete an ISO from the store').action(act(async (name) => { const r = await (await client()).call('iso_remove', { name }); json() ? out(r) : console.log(`removed ${r.removed}`); }));
-iso.command('attach <vm> <iso>').description('put an ISO in the CD drive (live on a running VM)').option('-b, --boot <order>', 'also set boot order: auto | disk | cdrom').action(act(async (vm, src, o) => showVm(await (await client()).call('iso_attach', { name: vm, iso: src, boot: o.boot }))));
+iso.command('attach <vm> <iso>').description('put an ISO in the CD drive (live on a running VM)').option('-b, --boot <order>', 'also set boot order: auto | disk | cdrom').action(act(async (vm, src, o) => { const c = await client(); showVm(await withProgress(c, fetched(src), () => c.call('iso_attach', { name: vm, iso: src, boot: o.boot }))); }));
 iso.command('eject <vm>').description('eject the CD').action(act(async (vm) => showVm(await (await client()).call('iso_eject', { name: vm }))));
 
 const snap = program.command('snap').description('snapshots');
