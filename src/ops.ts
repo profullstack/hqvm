@@ -4,6 +4,7 @@ import { z } from 'zod';
 import * as core from './core.ts';
 import * as isos from './isos.ts';
 import * as fleet from './fleet.ts';
+import * as connect from './connect.ts';
 
 const name = z.string().describe('VM name');
 const forward = z.object({ host: z.number().int().min(0).max(65535).describe('host port on 127.0.0.1 (0 = pick a free one)'), guest: z.number().int().min(1).max(65535), proto: z.enum(['tcp', 'udp']).optional() });
@@ -51,6 +52,8 @@ export const ops: Record<string, Op> = {
   type_text: op('Type text into the VM as keystrokes (US layout; "\\n" is Enter).', z.object({ name, text: z.string() }), true, (a) => core.typeText(a)),
   send_keys: op('Press key combos, e.g. ["ctrl-alt-delete","ret","f2","esc"] (QEMU qcodes joined by "-").', z.object({ name, keys: z.array(z.string()) }), true, (a) => core.sendKeys(a)),
   serial: op('Tail of the VM\'s serial console log.', z.object({ name, lines: z.number().int().min(1).max(2000).optional() }), false, (a) => core.serialTail(a)),
+  connections: op('Connected accounts: CoinPay (who may sign in to this hqvm) and W3BS (whose fleet it manages). Connect with `hqvm connect coinpay|w3bs`.', z.object({}), false, () => connect.connections()),
+  disconnect: op('Disconnect an account. For CoinPay the tokens are revoked.', z.object({ provider: z.enum(['coinpay', 'w3bs']) }), true, (a) => connect.disconnect(a)),
   fleet_list: op('Machines in your W3BS Fleet (w3bs.org/fleet): online, and whether they allow running commands.', z.object({}), false, () => fleet.fleetList()),
   fleet_status: op('What one fleet machine has: hqvm version, QEMU, KVM access, VM counts, and what to fix.', z.object({ machine: z.string().describe('fleet machine name or id') }), false, (a) => fleet.fleetStatus(a)),
   fleet_install: op('Install or upgrade hqvm on a fleet machine (npm, as the fleet agent\'s user).', z.object({ machine: z.string() }), true, (a) => fleet.fleetInstall(a)),

@@ -16,6 +16,7 @@ import { configDir, ensureDirs } from './paths.ts';
 import { buildMcp } from './mcp.ts';
 import { localClient } from './client.ts';
 import { VERSION } from './version.ts';
+import * as connect from './connect.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -66,10 +67,40 @@ export async function serve(o: ServeOpts = {}): Promise<{ server: http.Server; u
   app.use('/api/*', cors({ origin: '*', allowHeaders: ['authorization', 'content-type'], allowMethods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'], maxAge: 86400 }));
   app.onError((e, c) => {
     const msg = e.message || String(e);
-    const status = /^no VM named|not found/i.test(msg) ? 404 : e.name === 'ZodError' ? 400 : /already exists|is running|is not running|stop .* before/.test(msg) ? 409 : 500;
+    const status = /runs a minute|rate limit/i.test(msg) ? 429 : /^no VM named|not found/i.test(msg) ? 404 : e.name === 'ZodError' ? 400 : /already exists|is running|is not running|stop .* before/.test(msg) ? 409 : 500;
     return c.json({ error: e.name === 'ZodError' ? 'invalid arguments: ' + (e as any).issues.map((i: any) => `${i.path.join('.')}: ${i.message}`).join('; ') : msg }, status as any);
   });
   app.get('/api/health', (c) => c.json({ ok: true, name: 'hqvm', version: VERSION }));
+  // Sign in with CoinPay (OAuth 2.1 + PKCE). The registered redirect is a loopback address, so this
+  // works when the app is opened on the machine itself (browser or desktop app). The first account
+  // to sign in on loopback becomes the owner; after that only that account (matched by sub) gets in.
+  const pending = new Map<string, { verifier: string; redirectUri: string; exp: number }>();
+  const loopback = (h: string) => /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(h);
+  app.get('/api/auth/status', (c) => {
+    const cn = connect.connections();
+    return c.json({ coinpay: { available: loopback(c.req.header('host') || ''), owner: cn.coinpay ? { name: cn.coinpay.name } : null }, w3bs: cn.w3bs });
+  });
+  app.get('/api/auth/coinpay/start', (c) => {
+    const hostHeader = c.req.header('host') || '';
+    if (!loopback(hostHeader)) return c.json({ error: 'Sign in with CoinPay works when you open hqvm on the machine itself (http://127.0.0.1). From another device, use the key.' }, 400);
+    for (const [k, v] of pending) if (v.exp < Date.now()) pending.delete(k);
+    const { verifier, challenge } = connect.pkce();
+    const state = crypto.randomBytes(16).toString('base64url');
+    const redirectUri = `http://${hostHeader}/callback`;
+    pending.set(state, { verifier, redirectUri, exp: Date.now() + 600_000 });
+    return c.redirect(connect.authorizeUrl(redirectUri, state, challenge));
+  });
+  app.get('/callback', async (c) => {
+    const fail = (msg: string) => c.redirect('/#signin_error=' + encodeURIComponent(msg));
+    const p = pending.get(c.req.query('state') || '');
+    if (c.req.query('error')) return fail(c.req.query('error_description') || c.req.query('error') || 'CoinPay sign-in was cancelled');
+    if (!p || p.exp < Date.now() || !c.req.query('code')) return fail('That sign-in link expired. Try again.');
+    pending.delete(c.req.query('state')!);
+    try {
+      await connect.finishCoinpay(c.req.query('code')!, p.verifier, p.redirectUri, { requireSub: connect.coinpayOwnerSub() ?? undefined });
+      return c.redirect('/#key=' + key);
+    } catch (e: any) { return fail(e.message || 'CoinPay sign-in failed'); }
+  });
   app.use('/api/v1/*', async (c, next) => {
     const h = c.req.header('authorization') || '';
     const given = h.startsWith('Bearer ') ? h.slice(7) : c.req.query('key') || '';

@@ -105,6 +105,20 @@ and typed keys.
 
 The catalog id `w3bs-os` is the [W3BS OS](https://w3bs.org/os) installer ISO.
 
+## Accounts
+
+```sh
+hqvm connect coinpay     # OAuth 2.1 (PKCE): opens CoinPay in your browser; over SSH, paste the address back
+hqvm connect w3bs        # signs the w3bs CLI in; this is the account whose fleet you manage
+hqvm whoami              # what is connected
+hqvm disconnect coinpay
+```
+
+Once a CoinPay account is connected, `hqvm serve` shows **Sign in with CoinPay** when you open it
+on the machine itself (browser or desktop app), so you do not paste the key. The account is
+matched by its CoinPay id (`sub`), never by email; only the connected account gets in. From
+another device, use the key.
+
 ## TUI
 
 `hqvm` with no arguments opens the dashboard, built on [hqtui](https://hqtui.com). Mouse and

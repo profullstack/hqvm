@@ -33,7 +33,12 @@ export async function fleetList(): Promise<FleetMachine[]> {
 /** Run a shell command on one fleet machine and return its stdout. */
 export async function fleetExec(machine: string, command: string, timeoutSec = 120): Promise<{ stdout: string; stderr: string; exitCode: number }> {
   if (!/^[A-Za-z0-9._-]+$/.test(machine || '')) throw new Error(`bad machine name "${machine}"`);
-  const d = await w3bs(['fleet', 'run', '--json', '--timeout', String(Math.min(600, Math.max(1, timeoutSec))), '--on', machine, PATH_PREFIX + command], (timeoutSec + 30) * 1000);
+  // w3bs.org allows 10 runs a minute per account: wait it out instead of failing the command.
+  let d: any;
+  for (let attempt = 0; ; attempt++) {
+    try { d = await w3bs(['fleet', 'run', '--json', '--timeout', String(Math.min(600, Math.max(1, timeoutSec))), '--on', machine, PATH_PREFIX + command], (timeoutSec + 30) * 1000); break; }
+    catch (e: any) { if (attempt >= 4 || !/runs a minute|rate limit|too many/i.test(e.message || '')) throw e; await new Promise((r) => setTimeout(r, 15000)); }
+  }
   const r = d.run?.results?.[0];
   if (!r) throw new Error(`"${machine}" did not run the command: it is not in your fleet, is offline, or has not granted "Run commands" (on the machine: w3bs fleet allow-exec on; then grant Run commands at w3bs.org/fleet)`);
   if (r.status !== 'done' && r.exit_code == null) throw new Error(`${machine}: ${r.reason || r.status}`);

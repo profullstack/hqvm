@@ -83,6 +83,7 @@ ${has('pwa-list.png') ? `<meta property="og:image" content="${SITE}assets/pwa-li
     <span class="cluster">
       <a href="#install">Install</a>
       <a href="#surfaces">Surfaces</a>
+      <a href="#fleet">Fleet</a>
       <a href="#agents">Agents</a>
       <a href="https://github.com/profullstack/hqvm">GitHub</a>
       <a class="button" href="/app/">Open web app</a>
@@ -126,6 +127,19 @@ hqvm serve                                    # then open the console in your br
     <div class="grid" data-columns="2">${shot('tui.png', 'The terminal dashboard')}${shot('pwa-detail.png', 'VM detail: config, snapshots, port forwards and charts')}</div>
   </section>
 
+  <section class="container section stack" id="fleet">
+    <h2>Run VMs across your W3BS Fleet</h2>
+    <p>If your machines are on <a href="https://w3bs.org/fleet">W3BS Fleet</a>, add <code>--on &lt;machine&gt;</code> to any command and it runs there. Nothing listens on the machine: commands travel through its fleet agent, so it works behind NAT. The web app has a Fleet tab with the same reach.</p>
+    ${code(`hqvm connect w3bs                      # the account whose fleet you manage
+hqvm fleet ls --status                 # every machine: online, hqvm, QEMU, KVM, VM counts
+hqvm fleet install apps.buffalo        # install or upgrade hqvm there
+hqvm --on apps.buffalo create w3 --iso w3bs-os -m 4G -d 40 --start    # the W3BS OS installer
+hqvm --on apps.buffalo screenshot w3 -o w3.png`)}
+    ${shot('pwa-fleet.png', 'The Fleet tab: every machine with its hqvm, QEMU and KVM status')}
+    <h3>Accounts</h3>
+    <p><code>hqvm connect coinpay</code> links a <a href="https://coinpayportal.com">CoinPay</a> account with OAuth 2.1 and PKCE. After that, the web and desktop apps offer Sign in with CoinPay on the machine itself, so there is no key to paste. The account is matched by its CoinPay id, never by email.</p>
+  </section>
+
   <section class="container section stack" id="agents">
     <h2>Give your agent a computer</h2>
     <p>An agent with the hqvm MCP server can build a machine, watch its screen and drive it: <code>create</code>, <code>screenshot</code>, <code>type_text</code>, <code>send_keys</code>, <code>snapshot_create</code>. Snapshot before a risky step and roll back if it goes wrong.</p>
@@ -160,7 +174,8 @@ curl -H "Authorization: Bearer $KEY" -X POST http://127.0.0.1:7780/api/v1/vms/de
         <li>Browser console (noVNC) with one-time tickets</li>
         <li>Screenshots, typed text and key combos from any surface</li>
         <li>Live CPU and memory history per VM</li>
-        <li>Manage another machine: <code>hqvm login &lt;url&gt; &lt;key&gt;</code></li>
+        <li>Manage another machine: <code>hqvm login &lt;url&gt; &lt;key&gt;</code>, or your whole W3BS Fleet with <code>--on</code></li>
+        <li>W3BS OS in the ISO catalog (<code>--iso w3bs-os</code>)</li>
       </ul>
     </div>
     <p>VMs are ordinary QEMU processes owned by you, stored under <code>~/.local/share/hqvm</code>. They keep running when the dashboard or the server exits. The API key is full access: keep the server on loopback or your LAN, and put HTTPS in front of it before exposing it further.</p>
