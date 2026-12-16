@@ -217,5 +217,35 @@ program.command('update').alias('upgrade').description('install the newest hqvm 
     if (r.updated) return console.log(`hqvm ${r.latest} installed (was ${r.current})`);
     console.log(`hqvm ${r.latest} is available (this is ${r.current})\n${r.how}`);
   }));
+program.command('desktop [args...]').description('open the desktop app (downloads it on first use)').option('--update', 'download the newest build first').option('--path', 'print where the app is and do not open it')
+  .action(act(async (args: string[], o) => {
+    const d = await import('./desktop.ts');
+    const say = (s: string) => { if (!json()) console.error(s); };
+    let found = d.findDesktop();
+    if (o.path && !o.update) {
+      if (!found) throw new Error('the desktop app is not installed. Run: hqvm desktop');
+      return json() ? out(found) : console.log(found.path);
+    }
+    const no = d.unsupported(process.platform, process.arch);
+    // An installed app may still open (a display can be forwarded); only a download is refused outright.
+    if (no && (!found || process.platform === 'linux')) throw new Error(no);
+    if (!found || (o.update && found.kind !== 'installed' && found.kind !== 'self')) {
+      const { reporter } = await import('./progress.ts');
+      const bar = json() ? null : reporter();
+      say(found ? 'checking for a newer desktop build' : 'the desktop app is not installed yet: downloading it');
+      const got = await d.install({ onProgress: (p) => bar?.update(p) });
+      bar?.done();
+      if (!got.fresh) say(`hqvm desktop ${got.version} is already downloaded`);
+      // macOS ships a disk image: installing is the drag to Applications, which is the user's to do.
+      if (process.platform === 'darwin') {
+        await d.launch(got);
+        return json() ? out({ ...got, opened: 'installer' }) : console.log(`opened ${got.path}\nDrag hqvm to Applications, then run hqvm desktop again. First launch: right-click > Open (the app is not notarized).`);
+      }
+      found = got;
+    } else if (o.update) say(`this copy is managed by ${found.kind === 'self' ? 'the app itself' : 'your package manager'}: get the new build from ${d.RELEASES}`);
+    if (o.path) return json() ? out(found) : console.log(found.path);
+    const r = await d.launch(found, args);
+    json() ? out({ ...found, ...r }) : console.log(`hqvm desktop${found.version ? ' ' + found.version : ''} is open${r.pid ? ` (pid ${r.pid})` : ''}`);
+  }));
 
 program.parseAsync(process.argv, { from: 'node' });
