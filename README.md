@@ -67,6 +67,7 @@ hqvm fleet ls|status|install         your W3BS Fleet machines
 hqvm call <op> '<json>'              any operation by name
 hqvm serve [-p 7780] [-H 0.0.0.0]    API + web app + MCP over HTTP
 hqvm tui                             dashboard (also what plain `hqvm` opens)
+hqvm desktop [--update] [--path]     open the desktop app (downloads it on first use)
 hqvm mcp                             MCP server on stdio
 hqvm key                             this machine's API key
 hqvm login <url> <key> / logout      manage another machine by default
@@ -183,7 +184,10 @@ and put HTTPS in front before exposing a server to the internet.
 
 - **Desktop** (`apps/desktop`): Electron. It runs the server inside the app and bundles the CLI,
   so one install gives both. Builds for Linux and macOS are attached to each
-  [release](https://github.com/profullstack/hqvm/releases).
+  [release](https://github.com/profullstack/hqvm/releases). `hqvm desktop` opens it: an installed
+  app if there is one, otherwise it downloads the AppImage to `~/.local/share/hqvm/desktop/`
+  (Linux x86_64) or the dmg to `~/Downloads` (macOS) first. `--update` fetches the newest build,
+  `--path` prints where the app is. It needs a display: over SSH use `hqvm tui` or `hqvm serve`.
 - **Mobile** (`apps/mobile`): Expo. A remote for a server on your network
   (`hqvm serve -H 0.0.0.0`): list, start and stop VMs, watch the screen, type, open the live
   console. An Android APK is attached to each release.
