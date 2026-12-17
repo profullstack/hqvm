@@ -6,6 +6,7 @@ import path from 'node:path';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { qmp, hmp } from './qmp.ts';
+import * as qga from './qga.ts';
 import { vmDir, vmsDir, ensureDirs } from './paths.ts';
 import { resolveIso } from './isos.ts';
 
@@ -173,6 +174,9 @@ export function qemuArgs(cfg: VmConfig, acc: Accel = accel()): string[] {
     '-usb', '-device', 'usb-tablet', '-device', 'virtio-rng-pci', '-rtc', 'base=utc',
     '-vnc', `unix:${f(n, 'vnc.sock')}`,
     '-qmp', `unix:${f(n, 'qmp.sock')},server=on,wait=off`,
+    // Guest agent channel (qemu-guest-agent in the guest answers on it): the shared clipboard.
+    '-device', 'virtio-serial-pci', '-chardev', `socket,id=qga0,path=${f(n, 'qga.sock')},server=on,wait=off`,
+    '-device', 'virtserialport,chardev=qga0,name=org.qemu.guest_agent.0',
     '-serial', `file:${f(n, 'serial.log')}`,
     '-pidfile', f(n, 'pid'), '-daemonize',
   ];
@@ -189,7 +193,7 @@ export async function start(a: { name: string }): Promise<VmInfo> {
   if (cfg.firmware === 'uefi' && !fs.existsSync(f(a.name, 'vars.qcow2'))) {
     await run(QEMU_IMG(), ['convert', '-O', 'qcow2', ovmf().vars, f(a.name, 'vars.qcow2')]);
   }
-  for (const s of ['qmp.sock', 'vnc.sock', 'pid']) fs.rmSync(f(a.name, s), { force: true });
+  for (const s of ['qmp.sock', 'qga.sock', 'vnc.sock', 'pid']) fs.rmSync(f(a.name, s), { force: true });
   const args = qemuArgs(cfg);
   await new Promise<void>((resolve, reject) => {
     const p = spawn(QEMU(), args, { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -353,6 +357,17 @@ export async function typeText(a: { name: string; text: string }): Promise<{ typ
   const combos = [...a.text].map(charKeys);
   for (const c of combos) { await sendCombo(sock, c); await sleep(70); }
   return { typed: combos.length };
+}
+/** The text on the VM's clipboard (needs qemu-guest-agent and a clipboard tool in the guest). */
+export async function clipboardGet(a: { name: string }): Promise<{ text: string }> {
+  running(a.name);
+  return { text: await qga.clipboardGet(f(a.name, 'qga.sock')) };
+}
+/** Put text on the VM's clipboard, ready to paste inside it. */
+export async function clipboardSet(a: { name: string; text: string }): Promise<{ set: number }> {
+  running(a.name);
+  await qga.clipboardSet(f(a.name, 'qga.sock'), a.text);
+  return { set: [...a.text].length };
 }
 /** Press key combos, e.g. ["ctrl-alt-delete", "ret", "f2"]. Names are QEMU qcodes joined by "-". */
 export async function sendKeys(a: { name: string; keys: string[] }): Promise<{ sent: number }> {
