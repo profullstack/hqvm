@@ -142,6 +142,12 @@ program.command('screenshot <vm>').description('save a PNG of the VM screen').op
 }));
 program.command('type <vm> <text>').description('type text into the VM (use \\n for Enter)').action(act(async (vm, text) => { const r = await (await client()).call('type_text', { name: vm, text: text.replace(/\\n/g, '\n').replace(/\\t/g, '\t') }); json() ? out(r) : console.log(`typed ${r.typed} keys`); }));
 program.command('keys <vm> <combo...>').description('press key combos, e.g. ctrl-alt-delete ret f2').action(act(async (vm, combo) => { const r = await (await client()).call('send_keys', { name: vm, keys: combo }); json() ? out(r) : console.log(`sent ${r.sent}`); }));
+program.command('copy <vm>').description("print the text on the VM's clipboard (pipe it into your own, e.g. | wl-copy)").action(act(async (vm) => { const r = await (await client()).call('clipboard_get', { name: vm }); json() ? out(r) : process.stdout.write(r.text); }));
+program.command('paste <vm> [text]').description("put text on the VM's clipboard (from the argument, or stdin)").action(act(async (vm, text) => {
+  const t = text ?? fs.readFileSync(0, 'utf8');
+  const r = await (await client()).call('clipboard_set', { name: vm, text: t });
+  json() ? out(r) : console.log(`${r.set} characters on the clipboard of ${vm}`);
+}));
 program.command('serial <vm>').description('tail the serial console log').option('-n, --lines <n>', 'lines', '80').action(act(async (vm, o) => { const r = await (await client()).call('serial', { name: vm, lines: Number(o.lines) }); json() ? out(r) : console.log(r.text); }));
 program.command('ssh <vm> [user]').description('ssh into the VM through its forward to guest port 22').action(act(async (vm, user) => {
   const c = await client();

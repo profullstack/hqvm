@@ -1461,11 +1461,95 @@ function consoleView(name) {
         refocus();
       });
     } },
-      field('Text to type into the VM', text, 'Typed as keystrokes on a US keyboard layout. Paste works here.'),
+      field('Text to type into the VM', text, 'Typed as keystrokes on a US keyboard layout. For the clipboard, use Paste to VM.'),
       h('label', null, enter, 'Press Enter after'),
       h('div', { class: 'cluster', 'data-justify': 'end' }, sendBtn)));
   const typeBtn = h('button', { type: 'button', popovertarget: 'type-pop' }, 'Type text');
   pop.addEventListener('toggle', (e) => { if (e.newState === 'open') text.focus(); });
+
+  // Shared clipboard: the VM's clipboard through the guest agent (clipboard_get / clipboard_set),
+  // this browser's through navigator.clipboard. Ctrl+V in the console carries the host clipboard
+  // in before the keys reach the VM; Ctrl+C and a slow poll carry the VM's out. Without a guest
+  // agent the buttons say why and Paste falls back to typing.
+  const CLIP_MAX = 256 * 1024;
+  let clipState = 'unknown', clipWhy = '', lastGuest = null, lastHost = null, clipBusy = false, clipTick = 0;
+  const clipOff = (e) => { clipState = 'off'; clipWhy = e.message; };
+  async function pushToVm(text) {
+    await vmAction(name, 'clipboard_set', { text });
+    clipState = 'ok'; lastHost = text; lastGuest = text;
+  }
+  /** VM clipboard -> this browser. quiet: background sync, never toasts, may be refused by the browser. */
+  async function pullFromVm(quiet) {
+    if (clipBusy) return null;
+    clipBusy = true;
+    try {
+      const { text } = await vmAction(name, 'clipboard_get');
+      clipState = 'ok';
+      if (!quiet) return text;
+      if (text && text !== lastGuest && text.length <= CLIP_MAX) {
+        await navigator.clipboard.writeText(text); // rejects without focus or permission: try again next time
+        lastGuest = text; lastHost = text;
+      }
+      return text;
+    } catch (e) {
+      if (!quiet) throw e;
+      if (e.name !== 'NotAllowedError') clipOff(e);
+      return null;
+    } finally { clipBusy = false; }
+  }
+  const hostText = async () => { try { return await navigator.clipboard.readText(); } catch { return null; } };
+  const copyBtn = h('button', { type: 'button', 'data-variant': 'secondary', title: 'Copy the VM clipboard to this computer', onclick: () => run(copyBtn, async () => {
+    let text;
+    try { text = await pullFromVm(false); } catch (e) { clipOff(e); throw new Error(`The clipboard is not shared with this VM: ${e.message}.`); }
+    if (text === null) return;
+    if (!text) { toast('The VM clipboard is empty. Copy something inside the VM first.', 'warning'); return; }
+    lastGuest = text; lastHost = text;
+    await copyText(text);
+  }).then(refocus) }, 'Copy from VM');
+  const pasteBtn = h('button', { type: 'button', 'data-variant': 'secondary', title: 'Put this computer\'s clipboard on the VM clipboard', onclick: () => run(pasteBtn, async () => {
+    const text = await hostText();
+    if (text === null) throw new Error('This browser did not let hqvm read the clipboard. Allow it for this page, or use Type text');
+    if (!text) { toast('Your clipboard has no text.', 'warning'); return; }
+    if (text.length > CLIP_MAX) throw new Error('That is too much text for the VM clipboard (256 KB at most)');
+    try {
+      await pushToVm(text);
+      toast('On the VM clipboard. Paste inside the VM (Ctrl+V, or Ctrl+Shift+V in a terminal).', 'success');
+    } catch (e) {
+      clipOff(e);
+      toast(`The clipboard is not shared with this VM (${e.message}). Typing the text instead.`, 'warning');
+      await vmAction(name, 'type_text', { text: text.replace(/\r\n/g, '\n') });
+    }
+  }).then(refocus) }, 'Paste to VM');
+  // Capture phase, so this runs before noVNC's own key handler on the canvas.
+  const onClipKey = (e) => {
+    if (!connected || !e.ctrlKey || e.altKey || e.metaKey || e.repeat) return;
+    const k = e.key.toLowerCase();
+    if ((k === 'c' || k === 'x') && clipState !== 'off') { setTimeout(() => pullFromVm(true), 400); return; }
+    if (k !== 'v' || clipState === 'off' || !navigator.clipboard?.readText) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    const combo = e.shiftKey ? 'ctrl-shift-v' : 'ctrl-v';
+    (async () => {
+      const text = await hostText();
+      if (text && text !== lastHost && text.length <= CLIP_MAX) { try { await pushToVm(text); } catch (err) { clipOff(err); } }
+      try { await vmAction(name, 'send_keys', { keys: [combo] }); } catch (err) { toast(err.message, 'danger'); }
+    })();
+  };
+  stage.addEventListener('keydown', onClipKey, true);
+  const clipTimer = setInterval(() => {
+    clipTick++;
+    if (!connected || document.hidden || !document.hasFocus()) return;
+    if (clipState === 'ok' || clipTick % 10 === 0) pullFromVm(true); // not shared (yet): ask again every 20 s
+  }, 2000);
+  // Coming back to this window: carry what was copied elsewhere into the VM, when the browser
+  // already lets this page read the clipboard (no prompt is ever raised from here).
+  const onClipFocus = async () => {
+    if (!connected || clipState !== 'ok') return;
+    try { if ((await navigator.permissions.query({ name: 'clipboard-read' })).state !== 'granted') return; } catch { return; }
+    const text = await hostText();
+    if (text && text !== lastHost && text.length <= CLIP_MAX) { try { await pushToVm(text); } catch (e) { clipOff(e); } }
+  };
+  window.addEventListener('focus', onClipFocus);
+  stage.addEventListener('pointerenter', onClipFocus);
 
   const fsBtn = h('button', { type: 'button', 'data-variant': 'secondary', hidden: !document.fullscreenEnabled, onclick: () => {
     (document.fullscreenElement ? document.exitFullscreen() : root.requestFullscreen()).catch((e) => toast(`Fullscreen is not available: ${e.message}`, 'warning')).finally(refocus);
@@ -1482,7 +1566,7 @@ function consoleView(name) {
   const bar = h('div', { class: 'console-bar', role: 'toolbar', 'aria-label': `Console of ${name}` },
     h('a', { class: 'button', 'data-variant': 'ghost', href: `#vm=${enc(name)}`, 'aria-label': `Back to ${name}` }, '‹ Back'),
     h('strong', null, name), status,
-    cad, typeBtn, keyBtn('Esc', ['esc']), keyBtn('Tab', ['tab']), keyBtn('F2', ['f2']), keyBtn('F12', ['f12']), keyBtn('Enter', ['ret']),
+    cad, typeBtn, pasteBtn, copyBtn, keyBtn('Esc', ['esc']), keyBtn('Tab', ['tab']), keyBtn('F2', ['f2']), keyBtn('F12', ['f12']), keyBtn('Enter', ['ret']),
     h('span', { class: 'spacer' }), fsBtn, shotBtn, reBtn);
   const root = h('section', { class: 'console', 'aria-label': `Console of ${name}` }, bar, stage, pop);
   main.replaceChildren(root);
@@ -1541,7 +1625,7 @@ function consoleView(name) {
         r.resizeSession = false;
         r.focusOnClick = true;
         r.background = '#000';
-        r.addEventListener('connect', () => { if (rfb !== r) return; connected = true; retry = 0; setStatus('connected', 'success'); overlay.hidden = true; r.focus(); });
+        r.addEventListener('connect', () => { if (rfb !== r) return; connected = true; retry = 0; setStatus('connected', 'success'); overlay.hidden = true; r.focus(); clipState = 'unknown'; pullFromVm(true); });
         r.addEventListener('disconnect', (e) => {
           if (rfb !== r) return;
           rfb = null; connected = false;
@@ -1562,6 +1646,8 @@ function consoleView(name) {
     destroy() {
       destroyed = true;
       document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('focus', onClipFocus);
+      clearInterval(clipTimer);
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
       teardown();
     },

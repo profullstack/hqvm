@@ -60,6 +60,8 @@ hqvm snap ls|create|restore|rm <vm> [name]
 hqvm ssh <vm> [user]                 through the forward to guest port 22
 hqvm screenshot <vm> [-o file.png]
 hqvm type <vm> 'text\n'              type into the VM
+hqvm copy <vm>                       print the VM's clipboard
+hqvm paste <vm> [text]               put text (or stdin) on the VM's clipboard
 hqvm keys <vm> ctrl-alt-delete ret   press key combos
 hqvm serial <vm>                     tail the serial console
 hqvm host                            KVM, QEMU version, CPU, memory
@@ -154,7 +156,7 @@ stateless).
 Tools: `host`, `list`, `get`, `create`, `start`, `stop`, `kill`, `pause`, `resume`, `reset`,
 `remove`, `update`, `iso_attach`, `iso_eject`, `iso_list`, `iso_catalog`, `iso_add`, `iso_remove`,
 `snapshots`, `snapshot_create`, `snapshot_restore`, `snapshot_delete`, `clone`, `resize`,
-`screenshot` (returns an image), `type_text`, `send_keys`, `serial`, `fleet_list`, `fleet_status`,
+`screenshot` (returns an image), `type_text`, `send_keys`, `clipboard_get`, `clipboard_set`, `serial`, `fleet_list`, `fleet_status`,
 `fleet_install`, `fleet_call`.
 
 An agent can install an operating system by looping `screenshot`, `type_text` and `send_keys`.
@@ -220,3 +222,22 @@ pnpm install && pnpm build && pnpm test
 node dist/cli.js host
 node apps/site/build.mjs      # the hqvm.pwa.pit.world site
 ```
+
+## Shared clipboard
+
+The console shares the clipboard with the machine you are sitting at. Copy inside the VM (Ctrl+C,
+or Copy from a menu) and it is on your clipboard a moment later; copy something outside, go back to
+the console, and Ctrl+V (Ctrl+Shift+V in a terminal) pastes it in the VM. **Copy from VM** and
+**Paste to VM** in the console bar do the same by hand. The first paste asks the browser for
+permission to read the clipboard.
+
+It works through the QEMU guest agent, so the guest needs:
+
+- `qemu-guest-agent` installed and running (W3BS OS 1.2.10 and later ship it; elsewhere
+  `apt install qemu-guest-agent`, `dnf install qemu-guest-agent`, ...);
+- a clipboard tool: `wl-clipboard` on Wayland, `xclip` on X11;
+- somebody logged in to a desktop. Wayland desktops built on wlroots (Hyprland, Sway) work with
+  nobody at the keyboard; GNOME and KDE on Wayland only let a focused window use the clipboard.
+
+A VM that was started by hqvm 0.1.4 or older has no agent channel: stop it and start it again.
+Without the agent, **Paste to VM** types the text as keystrokes instead (US ASCII only).
