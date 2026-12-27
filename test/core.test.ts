@@ -32,6 +32,10 @@ test('an empty CD drive is always present so an ISO can be attached live', () =>
   assert.ok(a.some((x) => x.startsWith('ide-cd,drive=cd0,id=cdrom0')));
   assert.ok(a.some((x) => x.includes('media=cdrom') && !x.includes('file=')));
 });
+test('on q35 the CD is pinned to ide.1 (its own AHCI port) so disk+CD do not collide', () => {
+  const a = core.qemuArgs(cfg({ iso: '/x.iso' }), 'kvm');
+  assert.ok(a.some((x) => x.startsWith('ide-cd,drive=cd0,id=cdrom0') && x.includes('bus=ide.1')));
+});
 test('compat swaps virtio for SATA, e1000 and std VGA', () => {
   const a = core.qemuArgs(cfg({ compat: true }), 'tcg');
   assert.ok(a.some((x) => x.startsWith('ide-hd')) && a.includes('VGA') && a.some((x) => x.startsWith('e1000')));
