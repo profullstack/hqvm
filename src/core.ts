@@ -167,7 +167,9 @@ export function qemuArgs(cfg: VmConfig, acc: Accel = accel()): string[] {
     '-drive', `if=none,id=hd0,file=${f(n, 'disk.qcow2')},format=qcow2,discard=unmap`,
     '-device', `${cfg.compat ? 'ide-hd' : 'virtio-blk-pci'},drive=hd0,bootindex=${bootDisk}`,
     '-drive', `if=none,id=cd0,media=cdrom,readonly=on${cfg.iso ? `,file=${cfg.iso},format=raw` : ''}`,
-    '-device', `ide-cd,drive=cd0,id=cdrom0${cfg.boot === 'disk' ? '' : `,bootindex=${bootCd}`}`,
+    // On q35 each ich9-AHCI port is a separate single-unit `ide.N` bus, so the disk (ide.0)
+    // and CD cannot share a bus. Pin the CD to ide.1 or qemu fails: "Can't create IDE unit 1".
+    '-device', `ide-cd,drive=cd0,id=cdrom0,bus=ide.1${cfg.boot === 'disk' ? '' : `,bootindex=${bootCd}`}`,
     '-netdev', 'user,id=n0' + cfg.forwards.map((w) => `,hostfwd=${w.proto || 'tcp'}:127.0.0.1:${w.host}-:${w.guest}`).join(''),
     '-device', `${cfg.compat ? 'e1000' : 'virtio-net-pci'},netdev=n0`,
     '-device', cfg.compat ? 'VGA' : 'virtio-vga',
