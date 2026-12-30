@@ -33,7 +33,13 @@ const links = [
   { label: 'Downloads', href: 'https://github.com/profullstack/hqvm/releases/latest' },
   { label: 'hqtui', href: 'https://hqtui.com' },
 ];
-const siteFooter = await footerHtml({ site: SITE, links, since: 2026 });
+// Baked for the ring verifier and for readers without script; embed.js then swaps in the @latest footer in the
+// browser, so a footer release reaches this static page with no rebuild.
+const attr = (s) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+const siteFooter = `<div data-profullstack-footer data-site="${SITE}" data-since="2026" data-links="${attr(JSON.stringify(links))}">
+${await footerHtml({ site: SITE, links, since: 2026 })}
+</div>
+<script type="module" src="https://cdn.jsdelivr.net/npm/@profullstack/footer@latest/src/embed.js"></script>`;
 // pit.world hosts get the pit.world network footer last (site footer, webring row, pit footer).
 let pitFooter = '';
 try {

@@ -40,8 +40,8 @@ importers:
         version: 3.25.76
     devDependencies:
       '@profullstack/footer':
-        specifier: ^0.7.13
-        version: 0.7.13
+        specifier: ^0.10.1
+        version: 0.10.1
       '@types/node':
         specifier: ^22.10.0
         version: 22.20.8
@@ -80,8 +80,8 @@ packages:
   '@profullstack/css@0.6.3':
     resolution: {integrity: sha512-a3DCxhhZYxtryJoLk71pwhxjtTMnWeeVOD17fyIWautaAC+A+//EIlyShWtDa11jyVqC0t1zprrW8jPO4YAJew==}
 
-  '@profullstack/footer@0.7.13':
-    resolution: {integrity: sha512-Fehaudy6pwBY3YKGEydwix/YAf4IEIblcEkvSoBkb4c75wHbBFXmnlYzsdptvtxKXibngCoy8D+3JVcv4EPZCQ==}
+  '@profullstack/footer@0.10.1':
+    resolution: {integrity: sha512-D7JIaejiEG/bSqnkKzDcrsBrPpOdjcgCQymkMzrY2kQptVl4DYqL4s0lM0icP7pZj2QrTarHCV5OrSNFuVQA/w==}
     engines: {node: '>=18'}
     hasBin: true
     peerDependencies:
@@ -564,7 +564,7 @@ snapshots:
 
   '@profullstack/css@0.6.3': {}
 
-  '@profullstack/footer@0.7.13': {}
+  '@profullstack/footer@0.10.1': {}
 
   '@profullstack/hqtui@0.17.0': {}
 
