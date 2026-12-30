@@ -58,7 +58,7 @@
     "zod": "^3.24.1"
   },
   "devDependencies": {
-    "@profullstack/footer": "^0.7.13",
+    "@profullstack/footer": "^0.10.1",
     "@types/node": "^22.10.0",
     "@types/ws": "^8.5.13",
     "typescript": "^5.7.2"
